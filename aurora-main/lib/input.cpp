@@ -595,6 +595,22 @@ void persist_controller_for_player(uint32_t player, const GameController* contro
 }
 
 void initialize() noexcept {
+  /* Ensure HIDAPI rumble (especially PS4 DualShock 4 Bluetooth & PS5 DualSense) and generic
+   * DirectInput/HID controllers are enabled before initializing SDL input subsystems. */
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_JOY_CONS, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX_360, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX_ONE, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_DIRECTINPUT, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "1");
+  SDL_SetHint(SDL_HINT_XINPUT_ENABLED, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+
   /* Make sure we initialize everything input related now, this will automatically add all of the connected controllers
    * as expected */
   ASSERT(SDL_Init(SDL_INIT_HAPTIC | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD), "Failed to initialize SDL subsystems: {}",

@@ -400,17 +400,18 @@ bool initialize(SDL_Window* window) noexcept {
   auto* rt = new RenderContext;
   rt->window = window;
 #if defined(AURORA_ANGLE_VULKAN) && defined(_WIN32)
-  if (g_config.desiredBackend == BACKEND_VULKAN) {
+  {
+    const bool preferVulkan = (g_config.desiredBackend == BACKEND_VULKAN);
     rt->angleContext.reset(new AngleVulkanContext());
-    if (!rt->angleContext->initialize(window)) {
+    if (!rt->angleContext->initialize(window, preferVulkan)) {
       SDL_SetError("%s", rt->angleContext->error());
-      Log.error("Failed to initialize ANGLE Vulkan: {}", rt->angleContext->error());
+      Log.error("Failed to initialize ANGLE ({}): {}", preferVulkan ? "Vulkan" : "D3D11/OpenGL", rt->angleContext->error());
       rt->angleContext->shutdown();
       delete rt;
       return false;
     }
-  } else
-#endif
+  }
+#else
   {
     SDL_GLContext context = SDL_GL_CreateContext(window);
     if (context == nullptr) {
@@ -422,6 +423,7 @@ bool initialize(SDL_Window* window) noexcept {
     if (!SDL_GL_SetSwapInterval(1))
       Log.warn("Failed to set the swap interval: {}", SDL_GetError());
   }
+#endif
   rt->threadId = std::this_thread::get_id();
   g_context = rt;
   bool ok = false;
@@ -1475,12 +1477,6 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
 
   glFlush();
   drain_retired_native_meshes(false);
-#if defined(AURORA_ANGLE_VULKAN) && defined(_WIN32)
-  if (g_context->angleContext) {
-    if (!g_context->angleContext->swap_buffers())
-      Log.fatal("ANGLE/Vulkan present failed: {}", g_context->angleContext->error());
-  } else
-#endif
   int pendingSwap = g_pendingSwapInterval.exchange(-1, std::memory_order_acq_rel);
   if (pendingSwap >= 0) {
 #if defined(AURORA_ANGLE_VULKAN) && defined(_WIN32)
@@ -1501,20 +1497,28 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
   TouchControls_RenderGL(winW, winH);
   invalidate_state();
 
+#if defined(AURORA_ANGLE_VULKAN) && defined(_WIN32)
+  if (g_context->angleContext) {
+    if (!g_context->angleContext->swap_buffers())
+      Log.fatal("ANGLE/Vulkan present failed: {}", g_context->angleContext->error());
+  } else
+#endif
+  {
 #if defined(ANDROID) || defined(__ANDROID__)
-  // Swappy (swappy_glue.cpp in the game) presents when it is on.
-  const bool swappyPresented = MH3_SwappySwap(g_context->window);
+    // Swappy (swappy_glue.cpp in the game) presents when it is on.
+    const bool swappyPresented = MH3_SwappySwap(g_context->window);
 #else
-  const bool swappyPresented = false;
+    const bool swappyPresented = false;
 #endif
-  if (!swappyPresented && !SDL_GL_SwapWindow(g_context->window)) {
+    if (!swappyPresented && !SDL_GL_SwapWindow(g_context->window)) {
 #if defined(ANDROID) || defined(__ANDROID__)
-    __android_log_print(ANDROID_LOG_WARN, "MH3", "SDL_GL_SwapWindow failed: %s; re-binding GL context", SDL_GetError());
-    SDL_GL_MakeCurrent(nullptr, nullptr);
-    if (!SDL_GL_MakeCurrent(g_context->window, g_context->context)) {
-      __android_log_print(ANDROID_LOG_WARN, "MH3", "SDL_GL_MakeCurrent recovery failed: %s", SDL_GetError());
-    }
+      __android_log_print(ANDROID_LOG_WARN, "MH3", "SDL_GL_SwapWindow failed: %s; re-binding GL context", SDL_GetError());
+      SDL_GL_MakeCurrent(nullptr, nullptr);
+      if (!SDL_GL_MakeCurrent(g_context->window, g_context->context)) {
+        __android_log_print(ANDROID_LOG_WARN, "MH3", "SDL_GL_MakeCurrent recovery failed: %s", SDL_GetError());
+      }
 #endif
+    }
   }
 #if defined(ANDROID) || defined(__ANDROID__)
   static uint32_t s_presentHeartbeat = 0;

@@ -15,6 +15,10 @@
 #include <functional>
 #include <string>
 
+namespace CustomSkins {
+struct SkinDrawSubmission;
+}
+
 // ---- Game thread: recording into the current packet ----
 // Geometry lives in the packet's arenas until the render thread drew it.
 // False while not recording or when the arenas are full (frame canceled).
@@ -37,6 +41,7 @@ void SubmitNativeGeometry(const AuroraNativeGeometry& geometry, bool textured);
 // item indexes the model store of this packet's slot (model_scope.cpp).
 // A deferred item is prepared by the render thread into its own state.
 void RecordNativeModelDraw(uint32_t item, bool deferred = false);
+void RecordNativeCustomSkin(const CustomSkins::SkinDrawSubmission& submission);
 void RecordNativeDepthClear();
 
 // Scene feedback runs in draw order on the render thread. The game thread

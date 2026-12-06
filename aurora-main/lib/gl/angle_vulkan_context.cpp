@@ -18,6 +18,12 @@
 #ifndef EGL_PLATFORM_ANGLE_TYPE_ANGLE
 #define EGL_PLATFORM_ANGLE_TYPE_ANGLE 0x3203
 #endif
+#ifndef EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE
+#define EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE 0x3208
+#endif
+#ifndef EGL_PLATFORM_ANGLE_TYPE_OPENGL_ANGLE
+#define EGL_PLATFORM_ANGLE_TYPE_OPENGL_ANGLE 0x320D
+#endif
 #ifndef EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE
 #define EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE 0x3450
 #endif
@@ -98,7 +104,7 @@ struct AngleVulkanContext::Impl {
 AngleVulkanContext::AngleVulkanContext() : impl_(new (std::nothrow) Impl()) {}
 AngleVulkanContext::~AngleVulkanContext() { shutdown(); }
 
-bool AngleVulkanContext::initialize(SDL_Window* window) noexcept {
+bool AngleVulkanContext::initialize(SDL_Window* window, bool preferVulkan) noexcept {
     if (!impl_) {
         impl_.reset(new (std::nothrow) Impl());
         if (!impl_) return false;
@@ -129,49 +135,103 @@ bool AngleVulkanContext::initialize(SDL_Window* window) noexcept {
     if (!getPlatformDisplay) {
         e.setError("ANGLE does not expose eglGetPlatformDisplayEXT"); e.cleanup(); return false;
     }
-    const EGLint displayAttributes[] = {
-        EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE,
-        EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_DEVICE_TYPE_HARDWARE_ANGLE,
-        EGL_NONE
+
+    struct AngleCandidate {
+        EGLint type;
+        const char* label;
     };
-    e.display = getPlatformDisplay(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, displayAttributes);
-    if (e.display == EGL_NO_DISPLAY) {
-        e.setError("ANGLE could not create a Vulkan EGL display (Vulkan backend unavailable)"); e.cleanup(); return false;
-    }
-    EGLint major = 0, minor = 0;
-    if (e.initialize(e.display, &major, &minor) != EGL_TRUE) {
-        e.setError("eglInitialize failed for ANGLE/Vulkan"); e.cleanup(); return false;
-    }
-    const EGLint configAttributes[] = {
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
-        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
-        EGL_DEPTH_SIZE, 0, EGL_STENCIL_SIZE, 0, EGL_NONE
+    const AngleCandidate vulkanCandidates[] = {
+        { EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE, "Vulkan" },
     };
-    EGLConfig config = nullptr;
-    EGLint configCount = 0;
-    if (e.chooseConfig(e.display, configAttributes, &config, 1, &configCount) != EGL_TRUE || configCount < 1) {
-        e.setError("ANGLE/Vulkan has no compatible GLES 3 window configuration"); e.cleanup(); return false;
+    const AngleCandidate fallbackCandidates[] = {
+        { EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE,  "Direct3D 11" },
+        { EGL_PLATFORM_ANGLE_TYPE_OPENGL_ANGLE, "OpenGL" },
+    };
+    const AngleCandidate* candidates = preferVulkan ? vulkanCandidates : fallbackCandidates;
+    const size_t candidateCount = preferVulkan ? 1u : 2u;
+
+    std::string lastError;
+    for (size_t i = 0; i < candidateCount; ++i) {
+        const EGLint displayAttributes[] = {
+            EGL_PLATFORM_ANGLE_TYPE_ANGLE, candidates[i].type,
+            EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_DEVICE_TYPE_HARDWARE_ANGLE,
+            EGL_NONE
+        };
+        e.display = getPlatformDisplay(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, displayAttributes);
+        if (e.display == EGL_NO_DISPLAY) {
+            e.setError((std::string("ANGLE could not create EGL display for ") + candidates[i].label).c_str());
+            lastError = e.errorText;
+            continue;
+        }
+        EGLint major = 0, minor = 0;
+        if (e.initialize(e.display, &major, &minor) != EGL_TRUE) {
+            e.setError((std::string("eglInitialize failed for ANGLE/") + candidates[i].label).c_str());
+            lastError = e.errorText;
+            e.terminate(e.display);
+            e.display = EGL_NO_DISPLAY;
+            continue;
+        }
+        const EGLint configAttributes[] = {
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+            EGL_DEPTH_SIZE, 0, EGL_STENCIL_SIZE, 0, EGL_NONE
+        };
+        EGLConfig config = nullptr;
+        EGLint configCount = 0;
+        if (e.chooseConfig(e.display, configAttributes, &config, 1, &configCount) != EGL_TRUE || configCount < 1) {
+            e.setError((std::string("ANGLE/") + candidates[i].label + " has no compatible GLES 3 window configuration").c_str());
+            lastError = e.errorText;
+            e.terminate(e.display);
+            e.display = EGL_NO_DISPLAY;
+            continue;
+        }
+        if (e.bindApi(EGL_OPENGL_ES_API) != EGL_TRUE) {
+            e.setError("eglBindAPI(EGL_OPENGL_ES_API) failed");
+            lastError = e.errorText;
+            e.terminate(e.display);
+            e.display = EGL_NO_DISPLAY;
+            continue;
+        }
+        const EGLint surfaceAttributes[] = { EGL_NONE };
+        e.surface = e.createWindowSurface(e.display, config, reinterpret_cast<EGLNativeWindowType>(hwnd), surfaceAttributes);
+        if (e.surface == EGL_NO_SURFACE) {
+            e.setError((std::string("eglCreateWindowSurface failed for ANGLE/") + candidates[i].label).c_str());
+            lastError = e.errorText;
+            e.terminate(e.display);
+            e.display = EGL_NO_DISPLAY;
+            continue;
+        }
+        const EGLint contextAttributes[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
+        e.context = e.createContext(e.display, config, EGL_NO_CONTEXT, contextAttributes);
+        if (e.context == EGL_NO_CONTEXT) {
+            e.setError((std::string("eglCreateContext failed for GLES 3 on ANGLE/") + candidates[i].label).c_str());
+            lastError = e.errorText;
+            e.destroySurface(e.display, e.surface);
+            e.surface = EGL_NO_SURFACE;
+            e.terminate(e.display);
+            e.display = EGL_NO_DISPLAY;
+            continue;
+        }
+        if (e.makeCurrent(e.display, e.surface, e.surface, e.context) != EGL_TRUE) {
+            e.setError((std::string("eglMakeCurrent failed for ANGLE/") + candidates[i].label).c_str());
+            lastError = e.errorText;
+            e.destroyContext(e.display, e.context);
+            e.context = EGL_NO_CONTEXT;
+            e.destroySurface(e.display, e.surface);
+            e.surface = EGL_NO_SURFACE;
+            e.terminate(e.display);
+            e.display = EGL_NO_DISPLAY;
+            continue;
+        }
+        if (e.swapInterval) e.swapInterval(e.display, 1);
+        e.errorText.clear();
+        return true;
     }
-    if (e.bindApi(EGL_OPENGL_ES_API) != EGL_TRUE) {
-        e.setError("eglBindAPI(EGL_OPENGL_ES_API) failed"); e.cleanup(); return false;
-    }
-    const EGLint surfaceAttributes[] = { EGL_NONE };
-    e.surface = e.createWindowSurface(e.display, config, reinterpret_cast<EGLNativeWindowType>(hwnd), surfaceAttributes);
-    if (e.surface == EGL_NO_SURFACE) {
-        e.setError("eglCreateWindowSurface failed for the MH3 window"); e.cleanup(); return false;
-    }
-    const EGLint contextAttributes[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
-    e.context = e.createContext(e.display, config, EGL_NO_CONTEXT, contextAttributes);
-    if (e.context == EGL_NO_CONTEXT) {
-        e.setError("eglCreateContext failed for GLES 3 on ANGLE/Vulkan"); e.cleanup(); return false;
-    }
-    if (e.makeCurrent(e.display, e.surface, e.surface, e.context) != EGL_TRUE) {
-        e.setError("eglMakeCurrent failed for ANGLE/Vulkan"); e.cleanup(); return false;
-    }
-    if (e.swapInterval) e.swapInterval(e.display, 1);
-    e.errorText.clear();
-    return true;
+
+    e.errorText = lastError.empty() ? "ANGLE initialization failed" : lastError;
+    e.cleanup();
+    return false;
 }
 
 void AngleVulkanContext::shutdown() noexcept {

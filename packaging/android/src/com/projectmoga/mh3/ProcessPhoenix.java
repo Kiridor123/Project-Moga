@@ -1,4 +1,4 @@
-package com.oceantri.mh3;
+package com.projectmoga.mh3;
 
 import android.app.Activity;
 import android.content.Context;
@@ -14,7 +14,7 @@ public final class ProcessPhoenix extends Activity {
         String packageName = context.getPackageName();
         Intent defaultIntent = context.getPackageManager().getLaunchIntentForPackage(packageName);
         if (defaultIntent == null) {
-            defaultIntent = new Intent(context, OceanTriActivity.class);
+            defaultIntent = new Intent(context, ProjectMogaActivity.class);
         }
         defaultIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
 

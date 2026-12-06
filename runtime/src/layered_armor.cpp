@@ -13,6 +13,7 @@
 
 #include "abi_bridge.h"
 #include "cheats.h"
+#include "custom_skins.h"
 #include "guest_call.h"
 #include "memory.h"
 #include "ppc_runtime.h"
@@ -57,6 +58,7 @@ constexpr uint32_t kRootSlotsTable = 0x805B9028;    // u16[7]: 6804..6810
 struct LayeredLoadout {
     std::array<uint16_t, LayeredArmor::kSlotCount> armorId{}; // 0 = disabled (show real armor)
     bool hideHelmet = false;
+    std::string customSkin; // empty = disabled (use armor/transmog)
 };
 
 std::mutex g_mutex;
@@ -164,13 +166,19 @@ void LoadProfilesLocked() {
         std::string vals = line.substr(eq + 1);
         LayeredLoadout lo{};
         int c = 0, a = 0, w = 0, l = 0, h = 0, hide = 0;
-        if (std::sscanf(vals.c_str(), "%d,%d,%d,%d,%d,%d", &c, &a, &w, &l, &h, &hide) >= 5) {
+        int n = 0;
+        if (std::sscanf(vals.c_str(), "%d,%d,%d,%d,%d,%d%n", &c, &a, &w, &l, &h, &hide, &n) >= 5) {
             lo.armorId[0] = static_cast<uint16_t>(std::max(0, c));
             lo.armorId[1] = static_cast<uint16_t>(std::max(0, a));
             lo.armorId[2] = static_cast<uint16_t>(std::max(0, w));
             lo.armorId[3] = static_cast<uint16_t>(std::max(0, l));
             lo.armorId[4] = static_cast<uint16_t>(std::max(0, h));
             lo.hideHelmet = (hide != 0);
+            if (n > 0 && static_cast<size_t>(n) < vals.size() && vals[static_cast<size_t>(n)] == ',') {
+                lo.customSkin = vals.substr(static_cast<size_t>(n) + 1);
+                while (!lo.customSkin.empty() && (lo.customSkin.back() == '\r' || lo.customSkin.back() == '\n'))
+                    lo.customSkin.pop_back();
+            }
             g_profiles[key] = lo;
         }
     }
@@ -182,7 +190,7 @@ void SaveProfilesLocked() {
     }
     std::ofstream out(GetConfigPath(), std::ios::trunc);
     if (!out.is_open()) return;
-    out << "# OceanTriRecomp Layered Armor Loadouts (chest,arms,waist,legs,helm,hideHelmet)\n";
+    out << "# Project-Moga Layered Armor Loadouts (chest,arms,waist,legs,helm,hideHelmet[,customSkin])\n";
     for (const auto& kv : g_profiles) {
         const auto& lo = kv.second;
         out << kv.first << "="
@@ -191,7 +199,11 @@ void SaveProfilesLocked() {
             << lo.armorId[2] << ","
             << lo.armorId[3] << ","
             << lo.armorId[4] << ","
-            << (lo.hideHelmet ? 1 : 0) << "\n";
+            << (lo.hideHelmet ? 1 : 0);
+        if (!lo.customSkin.empty()) {
+            out << "," << lo.customSkin;
+        }
+        out << "\n";
     }
 }
 
@@ -206,6 +218,7 @@ void SyncCharacterLocked() {
     } else {
         g_current = LayeredLoadout{};
     }
+    CustomSkins::SetActiveSkinId(g_current.customSkin);
     g_reloadPending.store(true, std::memory_order_release);
 }
 
@@ -318,6 +331,21 @@ void SetHideHelmet(bool hide) {
     g_reloadPending.store(true, std::memory_order_release);
 }
 
+std::string GetCustomSkin() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_current.customSkin;
+}
+
+void SetCustomSkin(const std::string& skinId) {
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        SyncCharacterLocked();
+        g_current.customSkin = skinId;
+        SaveProfilesLocked();
+    }
+    CustomSkins::SetActiveSkinId(skinId);
+}
+
 void ClearAll() {
     {
         std::lock_guard<std::mutex> lock(g_mutex);
@@ -325,6 +353,7 @@ void ClearAll() {
         g_current = LayeredLoadout{};
         SaveProfilesLocked();
     }
+    CustomSkins::SetActiveSkinId("");
     g_reloadPending.store(true, std::memory_order_release);
 }
 

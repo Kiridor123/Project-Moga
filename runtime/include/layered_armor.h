@@ -28,6 +28,10 @@ void SetLayeredId(int slot, uint16_t armorId);
 bool GetHideHelmet();
 void SetHideHelmet(bool hide);
 
+// Custom .glb character skin override (empty = none / use armor)
+std::string GetCustomSkin();
+void SetCustomSkin(const std::string& skinId);
+
 void ClearAll();
 
 // Enumerates ONLY armor pieces the local hunter has crafted / owns for `slot` (0..4).

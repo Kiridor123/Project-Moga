@@ -23,6 +23,7 @@
 // starts at 1 on the first step held, as the original's first step does), and
 // an ease closes 1 - (1 - 2^-shift)^s of the gap, dithered over steps as
 // Share() is. At the stock 1/30 s step all of this is the original.
+#include "bowgun_modern.h"
 #include "game_step.h"
 #include "guest_call.h"
 #include "port_check.h"
@@ -126,6 +127,9 @@ static void CameraYawInputPort(CpuContext* ctx) {
     if (Memory::Read8(kSystem + kCameraFrozen) != 0)
         return;
 
+    if (BowgunModern::HandleCameraYawInput(camera, work, plw, mouseDeltaX))
+        return;
+
     TargetCamera::PollCycleInput();
 
     if (mouseDeltaX != 0 && game.Call<CameraUsable>({plw}) == 1) {
@@ -224,7 +228,13 @@ static void CameraPitchInputPort(CpuContext* ctx) {
 
     const int32_t mouseDeltaY = TakeMouseLookYDelta();
 
-    if (Memory::Read8(kSystem + kCameraFrozen) != 0 || (!Command(plw, 9) && mouseDeltaY == 0) || game.Call<CameraUsable>({plw}) == 0)
+    if (Memory::Read8(kSystem + kCameraFrozen) != 0)
+        return;
+
+    if (BowgunModern::HandleCameraPitchInput(camera, work, plw, mouseDeltaY))
+        return;
+
+    if ((!Command(plw, 9) && mouseDeltaY == 0) || game.Call<CameraUsable>({plw}) == 0)
         return;
 
     const bool swapped = Memory::Read8(camera + kFlags) & 2;

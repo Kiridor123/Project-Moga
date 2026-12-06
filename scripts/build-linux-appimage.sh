@@ -15,13 +15,16 @@ cd "$ROOT_DIR"
 
 if [[ -z ${MH3_IN_DEBIAN11:-} ]]; then
   IMAGE="${MH3_DEBIAN_IMAGE:-oceantri-debian11:latest}"
-  LLVM_DIR="${MH3_LLVM_DIR:-/var/mnt/juegos_sdb2/MHFU/out/android-sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64}"
+  LLVM_DIR="${MH3_LLVM_DIR:-}"
   if ! podman image exists "$IMAGE"; then
     echo "=== Building Debian 11 image '$IMAGE' ==="
     podman build -t "$IMAGE" -f "$ROOT_DIR/packaging/linux/Dockerfile.debian11" "$ROOT_DIR/packaging/linux"
   fi
   DOTNET_DIR="${MH3_DOTNET_DIR:-$HOME/.dotnet}"
   EXTRA_MOUNTS=()
+  if [[ -d "$LLVM_DIR" ]]; then
+    EXTRA_MOUNTS+=(-v "$LLVM_DIR:/opt/llvm:ro")
+  fi
   if [[ -d "$DOTNET_DIR" ]]; then
     EXTRA_MOUNTS+=(-v "$DOTNET_DIR:$DOTNET_DIR:ro" -e "DOTNET_BIN=$DOTNET_DIR/dotnet")
   fi
@@ -32,7 +35,6 @@ if [[ -z ${MH3_IN_DEBIAN11:-} ]]; then
   echo "=== Building inside Debian 11 container '$IMAGE' (glibc 2.31) ==="
   exec podman run --rm --security-opt label=disable \
     -v "$ROOT_DIR:$ROOT_DIR" \
-    -v "$LLVM_DIR:/opt/llvm:ro" \
     "${EXTRA_MOUNTS[@]}" \
     -w "$ROOT_DIR" \
     -e MH3_IN_DEBIAN11=1 \

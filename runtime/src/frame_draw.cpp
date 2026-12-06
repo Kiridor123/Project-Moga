@@ -27,6 +27,7 @@
 #include "guest_call.h"
 #include "memory.h"
 #include "port_check.h"
+#include "start_port_menu.h"
 
 #include <stdexcept>
 #include <utility>
@@ -113,7 +114,7 @@ void Timed(GuestCall& call, uint32_t function, std::initializer_list<uint32_t> a
 
 void DrawLayersPort(CpuContext* cpu) {
     const int32_t first = int32_t(cpu->gpr[3]), end = int32_t(cpu->gpr[4]);
-    GuestFrame frame(cpu, 0x20);
+    GuestFrame frame(cpu, 0x240);
     GuestCall call{cpu};
 
     for (int32_t layer = first; layer < end; ++layer) {
@@ -195,7 +196,7 @@ void SetCameraPerspective(uint32_t camera, float fovy, float aspect) {
 // 640x480 layout units, its height to the 448-line screen and its x to the
 // HUD's width) with a 30-degree perspective of the window's own aspect.
 void PreviewCameraSetupPort(CpuContext* cpu) {
-    GuestFrame frame(cpu, 0x20);
+    GuestFrame frame(cpu, 0x240);
     GuestCall call{cpu};
     call(PreviewRectangle, {frame[0x8], frame[0xA], frame[0xC], frame[0xE]});
     int16_t x = int16_t(Memory::Read16(frame[0x8])), y = int16_t(Memory::Read16(frame[0xA]));
@@ -217,7 +218,7 @@ void PreviewCameraSetupPort(CpuContext* cpu) {
 // 0x802BBE88: camera 5 back to camera 4's viewport and the view camera's
 // perspective (its fovy, the view's aspect: 0x80040300).
 void PreviewCameraResetPort(CpuContext* cpu) {
-    GuestFrame frame(cpu, 0x10);
+    GuestFrame frame(cpu, 0x240);
     GuestCall call{cpu};
     const uint32_t full = PlayerCamera(frame.Arg(13), 4), camera = PlayerCamera(frame.Arg(13), 5);
     float rectangle[4];
@@ -296,7 +297,7 @@ void DrawFrame(CpuContext* cpu) {
     if (!Memory::Read8(kSystem + kRunning) || !Memory::Read32(r13 + kRoot))
         return;
 
-    GuestFrame frame(cpu, 0x10);
+    GuestFrame frame(cpu, 0x240);
     GuestCall call{cpu};
 
     if (Memory::Read8(kSystem + kOnlineOnly) && uint8_t(call(GetOnlineMode)) != 1) {
@@ -319,6 +320,7 @@ void DrawFrame(CpuContext* cpu) {
         }
     }
 
+    const uint8_t savedStartMenuLayer = StartPortMenu::BeginUiSuppressIfNeeded();
     if (uint8_t(call(PreviewCamera)) == 0) {
         const uint32_t split = uint8_t(call(GetOnlineMode)) == 3 ? 4 : 1;
         Layers(call, 0, split);
@@ -329,9 +331,11 @@ void DrawFrame(CpuContext* cpu) {
         Scene(call, r13, true);
         Layers(call, 7, 0xB);
     }
+    StartPortMenu::EndUiSuppress(savedStartMenuLayer);
 
     MH3_SPLIT_SCOPE(MH3_SPLIT_UI);
     call(DrawUISprites, {1});
+    StartPortMenu::UpdateFromGameHud(call, frame[0x10]);
     call(EndFrameDraw);
 }
 
@@ -362,7 +366,7 @@ bool RunDeferredScene(CpuContext* cpu) {
     // A view held for a walked scene that never drew is not this scene's.
     EffectStep::ReleaseView();
 
-    GuestFrame frame(cpu, 0x10);
+    GuestFrame frame(cpu, 0x240);
     GuestCall call{cpu};
 
     if (deferredScene.preview)

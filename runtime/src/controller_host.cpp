@@ -1,4 +1,5 @@
 #include "controller_host.h"
+#include "rise_rumble.h"
 #include "touch_controls.h"
 #include "android_keyboard.h"
 #include "pointer_controls.h"
@@ -8,6 +9,7 @@
 #include "../native/mh3_classic_map.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -43,10 +45,48 @@ void QueueMouseDelta(std::atomic<int32_t>& target, int32_t delta) {
 int g_gamepadLayout = 0; // 0 = Nintendo, 1 = Xbox / Generic
 bool g_gamepadSwapTriggers = false; // true = Swap L/R with ZL/ZR
 bool g_gamepadConfigLoaded = false;
+bool g_gamepadDbLoaded = false;
 int8_t g_gamepadBindings[14] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 SDL_Gamepad* g_activeGamepad = nullptr;
+SDL_Joystick* g_activeJoystick = nullptr;
+SDL_JoystickID g_activeJoystickId = 0;
+bool g_rawJoyAxis2IsTrigger = false;
+
+bool IsNonGamepadSensorName(const char* name) {
+    if (!name || !*name) return false;
+    std::string lower(name);
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    }
+    static constexpr const char* kSkip[] = {
+        "accelerometer", "gyroscope", "gravity", "magnetic", "orientation",
+        "fingerprint", "uinput-fpc", "touchscreen", "motion sensor",
+        "headset", "consumer control", "volume", "power button"
+    };
+    for (const char* s : kSkip) {
+        if (lower.find(s) != std::string::npos) return true;
+    }
+    return false;
+}
+
+void EnsureGamepadDbLoaded() {
+    if (g_gamepadDbLoaded) return;
+    g_gamepadDbLoaded = true;
+    const char* user = std::getenv("MH3_USER_DIR");
+    std::string dir = (user && *user) ? user : "/storage/emulated/0/MH3";
+    std::string dbPath = dir + "/gamecontrollerdb.txt";
+    std::ifstream probe(dbPath);
+    if (probe.good()) {
+        probe.close();
+        int added = SDL_AddGamepadMappingsFromFile(dbPath.c_str());
+        if (added > 0) {
+            std::fprintf(stderr, "MH3: loaded %d custom gamepad mappings from %s\n", added, dbPath.c_str());
+        }
+    }
+}
 
 SDL_Gamepad* GetActiveGamepad() {
+    EnsureGamepadDbLoaded();
     if (g_activeGamepad && !SDL_GamepadConnected(g_activeGamepad)) {
         SDL_CloseGamepad(g_activeGamepad);
         g_activeGamepad = nullptr;
@@ -55,11 +95,201 @@ SDL_Gamepad* GetActiveGamepad() {
         int count = 0;
         auto* ids = SDL_GetGamepads(&count);
         if (ids && count > 0) {
-            g_activeGamepad = SDL_OpenGamepad(ids[0]);
+            for (int i = 0; i < count; ++i) {
+                const char* name = SDL_GetGamepadNameForID(ids[i]);
+                if (IsNonGamepadSensorName(name)) continue;
+                SDL_Gamepad* candidate = SDL_OpenGamepad(ids[i]);
+                if (candidate) {
+                    g_activeGamepad = candidate;
+                    std::fprintf(stderr, "MH3: opened SDL_Gamepad: %s\n",
+                                 SDL_GetGamepadName(g_activeGamepad) ? SDL_GetGamepadName(g_activeGamepad) : "(unknown)");
+                    break;
+                }
+            }
+            if (!g_activeGamepad) {
+                g_activeGamepad = SDL_OpenGamepad(ids[0]);
+            }
         }
         SDL_free(ids);
     }
+    // If a mapped gamepad became active, close any fallback raw joystick.
+    if (g_activeGamepad && g_activeJoystick) {
+        SDL_CloseJoystick(g_activeJoystick);
+        g_activeJoystick = nullptr;
+        g_activeJoystickId = 0;
+        g_rawJoyAxis2IsTrigger = false;
+    }
     return g_activeGamepad;
+}
+
+SDL_Joystick* GetActiveRawJoystick() {
+    if (g_activeGamepad) return nullptr;
+    EnsureGamepadDbLoaded();
+
+    if (g_activeJoystick) {
+        if (!SDL_JoystickConnected(g_activeJoystick) || SDL_IsGamepad(g_activeJoystickId)) {
+            SDL_CloseJoystick(g_activeJoystick);
+            g_activeJoystick = nullptr;
+            g_activeJoystickId = 0;
+            g_rawJoyAxis2IsTrigger = false;
+        }
+    }
+    if (!g_activeJoystick) {
+        int count = 0;
+        auto* ids = SDL_GetJoysticks(&count);
+        if (ids && count > 0) {
+            for (int i = 0; i < count; ++i) {
+                if (SDL_IsGamepad(ids[i])) continue;
+                const char* name = SDL_GetJoystickNameForID(ids[i]);
+                if (IsNonGamepadSensorName(name)) continue;
+                SDL_Joystick* candidate = SDL_OpenJoystick(ids[i]);
+                if (!candidate) continue;
+                const int numAxes = SDL_GetNumJoystickAxes(candidate);
+                const int numBtns = SDL_GetNumJoystickButtons(candidate);
+                const int numHats = SDL_GetNumJoystickHats(candidate);
+                // Require a real controller footprint (skip accelerometers/keypads)
+                if (numBtns < 4 || (numAxes < 2 && numHats < 1)) {
+                    SDL_CloseJoystick(candidate);
+                    continue;
+                }
+                g_activeJoystick = candidate;
+                g_activeJoystickId = ids[i];
+                g_rawJoyAxis2IsTrigger = false;
+                if (numAxes >= 6) {
+                    const float a2 = SDL_GetJoystickAxis(candidate, 2) / 32767.0f;
+                    const float a5 = SDL_GetJoystickAxis(candidate, 5) / 32767.0f;
+                    if (a2 < -0.80f && a5 < -0.80f) {
+                        g_rawJoyAxis2IsTrigger = true;
+                    }
+                }
+                std::fprintf(stderr, "MH3: opened generic raw SDL_Joystick: %s (axes=%d, btns=%d, hats=%d, a2Trig=%d)\n",
+                             name ? name : "(unknown)", numAxes, numBtns, numHats, g_rawJoyAxis2IsTrigger ? 1 : 0);
+                break;
+            }
+        }
+        SDL_free(ids);
+    }
+    return g_activeJoystick;
+}
+
+float RawJoyAxisNorm(SDL_Joystick* joy, int axisIdx) {
+    if (!joy || axisIdx < 0 || axisIdx >= SDL_GetNumJoystickAxes(joy)) return 0.0f;
+    return std::clamp(SDL_GetJoystickAxis(joy, axisIdx) / 32767.0f, -1.0f, 1.0f);
+}
+
+bool RawJoyReadTrigger(SDL_Joystick* joy, bool right) {
+    if (!joy) return false;
+    const int numAxes = SDL_GetNumJoystickAxes(joy);
+    const int numBtns = SDL_GetNumJoystickButtons(joy);
+    // Digital trigger buttons on many generic DirectInput/USB controllers (6=L2, 7=R2)
+    if (numBtns >= 10) {
+        if (!right && SDL_GetJoystickButton(joy, 6)) return true;
+        if (right  && SDL_GetJoystickButton(joy, 7)) return true;
+    }
+    if (numAxes >= 6) {
+        const int aIdx = right ? 5 : (g_rawJoyAxis2IsTrigger ? 2 : 4);
+        const float v = RawJoyAxisNorm(joy, aIdx);
+        // Trigger axes may rest at -1.0 (Linux/Android HID) or 0.0 (DirectInput)
+        if (g_rawJoyAxis2IsTrigger) {
+            return v > -0.45f;
+        }
+        return v > 0.25f;
+    }
+    return false;
+}
+
+bool RawJoyReadBinding(SDL_Joystick* joy, int code) {
+    if (!joy || code < 0) return false;
+    const int numBtns = SDL_GetNumJoystickButtons(joy);
+    const int numHats = SDL_GetNumJoystickHats(joy);
+
+    // Custom raw button index (32 + idx) recorded by Gamepad_DetectPressedInput
+    if (code >= 32) {
+        const int rawIdx = code - 32;
+        return (rawIdx >= 0 && rawIdx < numBtns) ? SDL_GetJoystickButton(joy, rawIdx) : false;
+    }
+    if (code == 20) return RawJoyReadTrigger(joy, false);
+    if (code == 21) return RawJoyReadTrigger(joy, true);
+
+    auto btn = [&](int idx) -> bool {
+        return (idx >= 0 && idx < numBtns) ? SDL_GetJoystickButton(joy, idx) : false;
+    };
+    const uint8_t hat = (numHats > 0) ? SDL_GetJoystickHat(joy, 0) : 0u;
+
+    switch (code) {
+        case SDL_GAMEPAD_BUTTON_SOUTH:          return btn(0);
+        case SDL_GAMEPAD_BUTTON_EAST:           return btn(1);
+        case SDL_GAMEPAD_BUTTON_WEST:           return btn(2);
+        case SDL_GAMEPAD_BUTTON_NORTH:          return btn(3);
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:  return btn(4);
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return btn(5);
+        case SDL_GAMEPAD_BUTTON_BACK:           return (numBtns >= 10) ? btn(8) : btn(6);
+        case SDL_GAMEPAD_BUTTON_START:          return (numBtns >= 10) ? btn(9) : btn(7);
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK:     return (numBtns >= 12) ? btn(10) : btn(8);
+        case SDL_GAMEPAD_BUTTON_RIGHT_STICK:    return (numBtns >= 12) ? btn(11) : btn(9);
+        case SDL_GAMEPAD_BUTTON_GUIDE:          return (numBtns >= 13) ? btn(12) : false;
+        case SDL_GAMEPAD_BUTTON_DPAD_UP:        return (hat & SDL_HAT_UP) != 0;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN:      return (hat & SDL_HAT_DOWN) != 0;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT:      return (hat & SDL_HAT_LEFT) != 0;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:     return (hat & SDL_HAT_RIGHT) != 0;
+        default:                                return false;
+    }
+}
+
+void UpdateGamepadRumble(SDL_Gamepad* pad, SDL_Joystick* rawJoy, bool menuOpen) {
+    static uint16_t s_lastLow = 0, s_lastHigh = 0;
+    static uint16_t s_lastTrigL = 0, s_lastTrigR = 0;
+    static void* s_lastDevice = nullptr;
+    static auto s_lastSend = std::chrono::steady_clock::time_point::min();
+
+    void* activeDevice = pad ? static_cast<void*>(pad) : static_cast<void*>(rawJoy);
+    if (!activeDevice) {
+        s_lastDevice = nullptr;
+        s_lastLow = s_lastHigh = s_lastTrigL = s_lastTrigR = 0;
+        return;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    const auto m = RiseRumble::SampleMotors(menuOpen);
+    const bool active = (m.lowFreq != 0 || m.highFreq != 0);
+    const bool wasActive = (s_lastLow != 0 || s_lastHigh != 0);
+    const bool trigActive = (m.triggerLeft != 0 || m.triggerRight != 0);
+    const bool wasTrigActive = (s_lastTrigL != 0 || s_lastTrigR != 0);
+
+    const bool devChanged = (activeDevice != s_lastDevice);
+    // 20ms pacing prevents Bluetooth DualShock 4 HID output report queue saturation while staying responsive
+    const bool elapsed = (now - s_lastSend) >= std::chrono::milliseconds(20);
+    const bool stopNow = (!active && wasActive) || (!trigActive && wasTrigActive);
+    const bool bigDelta =
+        std::abs(int(m.lowFreq) - int(s_lastLow)) > 1024 ||
+        std::abs(int(m.highFreq) - int(s_lastHigh)) > 1024 ||
+        std::abs(int(m.triggerLeft) - int(s_lastTrigL)) > 1024 ||
+        std::abs(int(m.triggerRight) - int(s_lastTrigR)) > 1024;
+
+    if (!devChanged && !stopNow && !(active && (elapsed || bigDelta)) && !(trigActive && (elapsed || bigDelta)))
+        return;
+
+    s_lastDevice = activeDevice;
+    s_lastSend = now;
+    s_lastLow = m.lowFreq;
+    s_lastHigh = m.highFreq;
+    s_lastTrigL = m.triggerLeft;
+    s_lastTrigR = m.triggerRight;
+
+    const uint32_t durMs = active ? 250u : 0u;
+    if (pad) {
+        if (!SDL_RumbleGamepad(pad, m.lowFreq, m.highFreq, durMs)) {
+            // Fallback for controllers where SDL_RumbleGamepad reports unsupported but raw joystick FF works
+            if (SDL_Joystick* padJoy = SDL_GetGamepadJoystick(pad)) {
+                SDL_RumbleJoystick(padJoy, m.lowFreq, m.highFreq, durMs);
+            }
+        }
+        if (trigActive || wasTrigActive) {
+            SDL_RumbleGamepadTriggers(pad, m.triggerLeft, m.triggerRight, trigActive ? 250u : 0u);
+        }
+    } else if (rawJoy) {
+        SDL_RumbleJoystick(rawJoy, m.lowFreq, m.highFreq, durMs);
+    }
 }
 
 } // namespace
@@ -314,31 +544,105 @@ void Gamepad_SetBinding(int action, int inputCode) {
 }
 
 bool Gamepad_IsConnected() {
-    return GetActiveGamepad() != nullptr;
+    return GetActiveGamepad() != nullptr || GetActiveRawJoystick() != nullptr;
+}
+
+bool Gamepad_ReadMenuInput(bool* up, bool* down, bool* left, bool* right,
+                           bool* a, bool* b, bool* lBtn, bool* rBtn,
+                           bool* zlBtn, bool* zrBtn, bool* startBtn) {
+    SDL_Gamepad* pad = GetActiveGamepad();
+    if (pad) {
+        Gamepad_LoadConfig();
+        const float lx = std::clamp(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX) / 32767.0f, -1.0f, 1.0f);
+        const float ly = std::clamp(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY) / 32767.0f, -1.0f, 1.0f);
+        const float lt = std::clamp(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) / 32767.0f, 0.0f, 1.0f);
+        const float rt = std::clamp(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) / 32767.0f, 0.0f, 1.0f);
+        if (up    && (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP)    || ly < -0.50f)) *up = true;
+        if (down  && (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN)  || ly >  0.50f)) *down = true;
+        if (left  && (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT)  || lx < -0.50f)) *left = true;
+        if (right && (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || lx >  0.50f)) *right = true;
+        const bool south = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH);
+        const bool east  = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST);
+        if (g_gamepadLayout == 1) {
+            if (a && south) *a = true;
+            if (b && east)  *b = true;
+        } else {
+            if (a && east)  *a = true;
+            if (b && south) *b = true;
+        }
+        if (lBtn  && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER))  *lBtn = true;
+        if (rBtn  && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) *rBtn = true;
+        if (zlBtn && lt > 0.35f) *zlBtn = true;
+        if (zrBtn && rt > 0.35f) *zrBtn = true;
+        if (startBtn && (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START) ||
+                         SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK))) *startBtn = true;
+        return true;
+    }
+
+    SDL_Joystick* joy = GetActiveRawJoystick();
+    if (joy) {
+        Gamepad_LoadConfig();
+        const float lx = RawJoyAxisNorm(joy, 0);
+        const float ly = RawJoyAxisNorm(joy, 1);
+        if (up    && (RawJoyReadBinding(joy, SDL_GAMEPAD_BUTTON_DPAD_UP)    || ly < -0.50f)) *up = true;
+        if (down  && (RawJoyReadBinding(joy, SDL_GAMEPAD_BUTTON_DPAD_DOWN)  || ly >  0.50f)) *down = true;
+        if (left  && (RawJoyReadBinding(joy, SDL_GAMEPAD_BUTTON_DPAD_LEFT)  || lx < -0.50f)) *left = true;
+        if (right && (RawJoyReadBinding(joy, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || lx >  0.50f)) *right = true;
+        if (a && RawJoyReadBinding(joy, g_gamepadBindings[0])) *a = true;
+        if (b && RawJoyReadBinding(joy, g_gamepadBindings[1])) *b = true;
+        if (lBtn  && RawJoyReadBinding(joy, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER))  *lBtn = true;
+        if (rBtn  && RawJoyReadBinding(joy, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) *rBtn = true;
+        if (zlBtn && RawJoyReadTrigger(joy, false)) *zlBtn = true;
+        if (zrBtn && RawJoyReadTrigger(joy, true))  *zrBtn = true;
+        if (startBtn && (RawJoyReadBinding(joy, SDL_GAMEPAD_BUTTON_START) ||
+                         RawJoyReadBinding(joy, SDL_GAMEPAD_BUTTON_BACK))) *startBtn = true;
+        return true;
+    }
+    return false;
 }
 
 int Gamepad_DetectPressedInput() {
     SDL_Gamepad* pad = GetActiveGamepad();
-    if (!pad) return -1;
-
-    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b) {
-        if (b == 20 || b == 21) continue; // 20/21 reserved for Left/Right analog triggers (LT/RT)
-        if (SDL_GetGamepadButton(pad, (SDL_GamepadButton)b)) {
-            return b;
+    if (pad) {
+        for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b) {
+            if (b == 20 || b == 21) continue; // 20/21 reserved for Left/Right analog triggers (LT/RT)
+            if (SDL_GetGamepadButton(pad, (SDL_GamepadButton)b)) {
+                return b;
+            }
         }
+
+        const auto axis = [&](SDL_GamepadAxis source) {
+            return std::clamp(SDL_GetGamepadAxis(pad, source) / 32767.0f, -1.0f, 1.0f);
+        };
+
+        if (axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 0.5f) {
+            return 20; // Trigger L / LT
+        }
+        if (axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.5f) {
+            return 21; // Trigger R / RT
+        }
+        return -1;
     }
 
-    const auto axis = [&](SDL_GamepadAxis source) {
-        return std::clamp(SDL_GetGamepadAxis(pad, source) / 32767.0f, -1.0f, 1.0f);
-    };
-
-    if (axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 0.5f) {
-        return 20; // Trigger L / LT
+    SDL_Joystick* joy = GetActiveRawJoystick();
+    if (joy) {
+        const int numHats = SDL_GetNumJoystickHats(joy);
+        if (numHats > 0) {
+            const uint8_t hat = SDL_GetJoystickHat(joy, 0);
+            if (hat & SDL_HAT_UP)    return SDL_GAMEPAD_BUTTON_DPAD_UP;
+            if (hat & SDL_HAT_DOWN)  return SDL_GAMEPAD_BUTTON_DPAD_DOWN;
+            if (hat & SDL_HAT_LEFT)  return SDL_GAMEPAD_BUTTON_DPAD_LEFT;
+            if (hat & SDL_HAT_RIGHT) return SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
+        }
+        const int numBtns = std::min(SDL_GetNumJoystickButtons(joy), 64);
+        for (int i = 0; i < numBtns; ++i) {
+            if (SDL_GetJoystickButton(joy, i)) {
+                return 32 + i; // Exact raw button index for any generic controller
+            }
+        }
+        if (RawJoyReadTrigger(joy, false)) return 20;
+        if (RawJoyReadTrigger(joy, true))  return 21;
     }
-    if (axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.5f) {
-        return 21; // Trigger R / RT
-    }
-
     return -1;
 }
 
@@ -432,8 +736,16 @@ const char* Gamepad_GetInputName(int inputCode, int layout, int lang) {
             return "LT / L2 / ZL (Gatillo Izq)";
         case 21:
             return "RT / R2 / ZR (Gatillo Der)";
-        default:
+        default: {
+            if (inputCode >= 32 && inputCode < 96) {
+                static char s_rawBuf[32];
+                std::snprintf(s_rawBuf, sizeof(s_rawBuf),
+                              (lang == 1) ? "Generic Button %d" : "Botón genérico %d",
+                              inputCode - 31);
+                return s_rawBuf;
+            }
             return (lang == 1) ? "(Unassigned)" : "(Sin asignar)";
+        }
     }
 }
 
@@ -632,8 +944,12 @@ ClassicControllerSample ReadLiveController() {
     if (!SDL_WasInit(SDL_INIT_VIDEO))
         return sample;
 
-    if (!SDL_WasInit(SDL_INIT_GAMEPAD) && !SDL_InitSubSystem(SDL_INIT_GAMEPAD))
-        MH3_THROW(std::runtime_error(std::string("SDL controller initialization: ") + SDL_GetError()));
+    if (!SDL_WasInit(SDL_INIT_GAMEPAD) || !SDL_WasInit(SDL_INIT_JOYSTICK)) {
+        if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC)) {
+            if (!SDL_WasInit(SDL_INIT_GAMEPAD) && !SDL_InitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK))
+                MH3_THROW(std::runtime_error(std::string("SDL controller initialization: ") + SDL_GetError()));
+        }
+    }
 
     SDL_Window* focusedWindow = SDL_GetKeyboardFocus();
     float mouseDeltaX = 0.0f, mouseDeltaY = 0.0f;
@@ -643,7 +959,12 @@ ClassicControllerSample ReadLiveController() {
     static bool haveFallbackMousePosition = false;
     static float fallbackMouseX = 0.0f, fallbackMouseY = 0.0f;
 
-    if (TouchControls_IsMenuOpen()) {
+    const bool menuOpen = TouchControls_IsMenuOpen();
+    SDL_Gamepad* activePad = GetActiveGamepad();
+    SDL_Joystick* activeRawJoy = activePad ? nullptr : GetActiveRawJoystick();
+    UpdateGamepadRumble(activePad, activeRawJoy, menuOpen);
+
+    if (menuOpen) {
 #if !defined(__ANDROID__)
         if (focusedWindow) {
             if (SDL_GetWindowRelativeMouseMode(focusedWindow)) {
@@ -743,7 +1064,8 @@ ClassicControllerSample ReadLiveController() {
         // The mouse controls yaw/pitch through relative deltas, not a held virtual stick.
     }
 
-    SDL_Gamepad* pad = GetActiveGamepad();
+    SDL_Gamepad* pad = activePad;
+    SDL_Joystick* rawJoy = activeRawJoy;
 // MH3_MOUSE_LOOK_TUNE: sensibilidad configurable desde Opciones > Controles.
     static double mh3MouseLookRemainderX = 0.0;
     static double mh3MouseLookRemainderY = 0.0;
@@ -837,6 +1159,45 @@ const double mh3MouseLookSensitivity = mh3_mouse_look_sensitivity::GetSensitivit
             sample.triggerR = 255;
         else if (g_gamepadBindings[5] == 21 && lowerRightTrigger > 127)
             sample.triggerR = lowerRightTrigger;
+    } else if (rawJoy) {
+        // Generic / unmapped USB & Bluetooth controller fallback via raw SDL_Joystick
+        Gamepad_LoadConfig();
+
+        static const uint16_t s_actionMasks[14] = {
+            MH3_CL_A, MH3_CL_B, MH3_CL_X, MH3_CL_Y,
+            MH3_CL_L, MH3_CL_R, MH3_CL_ZL, MH3_CL_ZR,
+            MH3_CL_UP, MH3_CL_DOWN, MH3_CL_LEFT, MH3_CL_RIGHT,
+            MH3_CL_MINUS, MH3_CL_PLUS,
+        };
+
+        for (int i = 0; i < 14; ++i) {
+            if (RawJoyReadBinding(rawJoy, g_gamepadBindings[i])) {
+                sample.buttons |= s_actionMasks[i];
+            }
+        }
+        if (RawJoyReadBinding(rawJoy, SDL_GAMEPAD_BUTTON_GUIDE)) {
+            sample.buttons |= MH3_CL_PLUS;
+        }
+
+        const int numAxes = SDL_GetNumJoystickAxes(rawJoy);
+        const float lx = RawJoyAxisNorm(rawJoy, 0);
+        const float ly = RawJoyAxisNorm(rawJoy, 1);
+        float rx = 0.0f, ry = 0.0f;
+        if (numAxes >= 6 && g_rawJoyAxis2IsTrigger) {
+            rx = RawJoyAxisNorm(rawJoy, 3);
+            ry = RawJoyAxisNorm(rawJoy, 4);
+        } else if (numAxes >= 4) {
+            rx = RawJoyAxisNorm(rawJoy, 2);
+            ry = RawJoyAxisNorm(rawJoy, 3);
+        }
+
+        if (!sample.leftX && !sample.leftY)
+            mh3_classic_stick(lx, -ly, &mh3_gamepad_stick_curve, &sample.leftX, &sample.leftY);
+        if (!sample.rightX && !sample.rightY)
+            mh3_classic_stick(rx, -ry, &mh3_gamepad_stick_curve, &sample.rightX, &sample.rightY);
+
+        if (sample.buttons & MH3_CL_L) sample.triggerL = 255;
+        if (sample.buttons & MH3_CL_R) sample.triggerR = 255;
     }
 
     // Digital L/R inputs (keyboard, mouse or shoulder) report a full press.

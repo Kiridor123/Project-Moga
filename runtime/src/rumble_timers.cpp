@@ -10,6 +10,7 @@
 #include "game_step.h"
 #include "port_check.h"
 #include "guest_call.h"
+#include "rise_rumble.h"
 
 #include <algorithm>
 
@@ -34,6 +35,10 @@ static void TickSystemTimersPort(CpuContext* ctx) {
         if (Memory::Read8(kSystem + kRumbleOn + i) == 1 && int8_t(Memory::Read8(kSystem + kRumbleSteps + i)) < 1)
             game.Call<RumbleStop>({i});
     }
+
+    RiseRumble::StepNativeRumble(
+        Memory::Read8(kSystem + kRumbleOn) == 1,
+        int8_t(Memory::Read8(kSystem + kRumbleSteps)));
 
     *ctx = saved;
 }

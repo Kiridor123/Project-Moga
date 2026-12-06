@@ -6,11 +6,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 EXE="${1:?usage: build_appimage.sh <MH3 executable>}"
-APP_VERSION="${APP_VERSION:-v1.6}"
+APP_VERSION="${APP_VERSION:-v1.8}"
 ARCH=x86_64
 
 WORK_DIR="${PROJECT_ROOT}/packaging/linux/build"
-APPDIR="${WORK_DIR}/OceanTri.AppDir"
+APPDIR="${WORK_DIR}/Project-Moga.AppDir"
 TOOLS_DIR="${PROJECT_ROOT}/packaging/linux/tools"
 OUTPUT="${PROJECT_ROOT}/release/Project-Moga-Linux-${APP_VERSION}-${ARCH}.AppImage"
 
@@ -49,11 +49,11 @@ fi
 
 echo "=== Desktop entry and icon ==="
 cp "${PROJECT_ROOT}/packaging/android/res/mipmap-xxhdpi/ic_launcher.png" \
-   "${APPDIR}/usr/share/icons/hicolor/128x128/apps/oceantri.png"
-cp "${APPDIR}/usr/share/icons/hicolor/128x128/apps/oceantri.png" "${APPDIR}/oceantri.png"
-ln -sf oceantri.png "${APPDIR}/.DirIcon"
-cp "${SCRIPT_DIR}/oceantri.desktop" "${APPDIR}/oceantri.desktop"
-cp "${SCRIPT_DIR}/oceantri.desktop" "${APPDIR}/usr/share/applications/oceantri.desktop"
+   "${APPDIR}/usr/share/icons/hicolor/128x128/apps/project-moga.png"
+cp "${APPDIR}/usr/share/icons/hicolor/128x128/apps/project-moga.png" "${APPDIR}/project-moga.png"
+ln -sf project-moga.png "${APPDIR}/.DirIcon"
+cp "${SCRIPT_DIR}/project-moga.desktop" "${APPDIR}/project-moga.desktop"
+cp "${SCRIPT_DIR}/project-moga.desktop" "${APPDIR}/usr/share/applications/project-moga.desktop"
 install -m 755 "${SCRIPT_DIR}/AppRun" "${APPDIR}/AppRun"
 
 echo "=== Building AppImage ==="
@@ -71,6 +71,6 @@ ARCH=${ARCH} "${APPIMAGETOOL}" --appimage-extract-and-run --no-appstream --runti
 echo "=== AppImage built ==="
 ls -lh "${OUTPUT}"
 if [ -d "/var/mnt/juegos_sdb2/OceanTriRecomp Alpha 1.3" ]; then
-    cp -f "${OUTPUT}" "/var/mnt/juegos_sdb2/OceanTriRecomp Alpha 1.3/OceanTriRecomp-Linux-${APP_VERSION}-${ARCH}.AppImage"
+    cp -f "${OUTPUT}" "/var/mnt/juegos_sdb2/OceanTriRecomp Alpha 1.3/Project-Moga-Linux-${APP_VERSION}-${ARCH}.AppImage"
     echo "Copied to /var/mnt/juegos_sdb2/OceanTriRecomp Alpha 1.3/"
 fi

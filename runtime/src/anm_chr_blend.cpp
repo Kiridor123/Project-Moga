@@ -21,6 +21,8 @@
 // vector routines stay guest calls; the rest keeps the Gekko single-precision
 // arithmetic of the translated code, so the port matches it bit for bit.
 #include "abi_bridge.h"
+#include "bowgun_modern.h"
+#include "drink_walk.h"
 #include "guest_call.h"
 #include "memory.h"
 #include "port_check.h"
@@ -91,11 +93,31 @@ uint32_t BlendResult(CpuContext* ctx) {
     const int32_t count = int32_t(Read32(self + 0x18));
     const uint32_t anms = Read32(self + 0x1C), weights = Read32(self + 0x20);
 
+    float legBlend = 0.0f;
+    int32_t walkChannel = -1;
+    if (DrinkWalk::QueryLowerBodyBlend(self, node, legBlend)) {
+        walkChannel = 1;
+    } else if (BowgunModern::QueryLowerBodyBlend(self, node, legBlend)) {
+        walkChannel = 2;
+    }
+    const bool hasWalkChannel =
+        walkChannel >= 0 && count > walkChannel &&
+        Read32(anms + 4 * walkChannel) != 0 &&
+        Animates(Read32(anms + 4 * walkChannel), node);
+    const double walkWeight = hasWalkChannel ? static_cast<double>(PpcForceSingleValueInline(legBlend)) : zero;
+    const double upperScale = hasWalkChannel ? static_cast<double>(PpcForceSingleValueInline(1.0f - legBlend)) : one;
+    auto effectiveWeight = [&](int32_t i) -> double {
+        const double raw = Load(weights + 4 * i);
+        if (!hasWalkChannel)
+            return raw;
+        return (i == walkChannel) ? walkWeight : Fmuls(raw, upperScale);
+    };
+
     double sum = zero;
     uint32_t used = 0, first = 0;
 
     for (int32_t i = 0; i < count; ++i) {
-        const double weight = Load(weights + 4 * i);
+        const double weight = effectiveWeight(i);
         const uint32_t anm = Read32(anms + 4 * i);
 
         if (anm == 0 || weight == zero || !Animates(anm, node))
@@ -161,7 +183,7 @@ uint32_t BlendResult(CpuContext* ctx) {
 
     for (int32_t i = 0; i < count; ++i) {
         const uint32_t anm = Read32(anms + 4 * i);
-        const double weight = Load(weights + 4 * i);
+        const double weight = effectiveWeight(i);
 
         if (anm == 0 || weight == zero || !Animates(anm, node))
             continue;

@@ -1,5 +1,6 @@
 // Game -> render thread frame packets (native_frame_packet.h).
 #include "native_frame_packet.h"
+#include "custom_skins.h"
 #include "fatal.h"
 #include "bytes_equal.h"
 #include "native_graphics.h"
@@ -68,7 +69,7 @@ constexpr size_t VertexArenaBytes = 2u << 20, IndexArenaBytes = 512u << 10;
 // A packet's compact quads: 3640 quads, 512 KiB.
 constexpr uint32_t QuadArenaVertices = 4 * 3640;
 
-enum class Kind : uint8_t { Model, MaterialGeometry, Geometry, DepthClear, Capture, Glare, Clone, Quads };
+enum class Kind : uint8_t { Model, MaterialGeometry, Geometry, DepthClear, Capture, Glare, Clone, Quads, CustomSkin };
 using StateIndices = std::array<uint32_t, NATIVE_STATE_COMPONENTS>;
 struct Record {
     Kind kind;
@@ -118,6 +119,7 @@ struct Packet {
     std::vector<Record> records;
     std::vector<AuroraNativeMaterialGeometry> materialGeometry;
     std::vector<AuroraNativeGeometry> geometry;
+    std::vector<CustomSkins::SkinDrawSubmission> customSkins;
     std::vector<Feedback> feedback;
     uint32_t feedbackCount = 0;
     Pool<NativeDrawSnapshot> draws;
@@ -154,6 +156,7 @@ struct Packet {
         records.clear();
         materialGeometry.clear();
         geometry.clear();
+        customSkins.clear();
         quads.clear();
         quadCursor = 0;
         feedbackCount = 0;
@@ -722,7 +725,7 @@ uint32_t SkippedKinds() {
 // pass and fail. A model draw publishes its materials' rasters as it draws, so
 // it counts as reading.
 bool ReadsDepth(const Packet& p, const Record& record) {
-    if (record.kind == Kind::Model)
+    if (record.kind == Kind::Model || record.kind == Kind::CustomSkin)
         return true;
 
     if (record.kind != Kind::MaterialGeometry && record.kind != Kind::Geometry)
@@ -892,6 +895,14 @@ void Draw(const Packet& p) {
         case Kind::DepthClear:
             MH3_RENDER_PART(Geometry);
             aurora::gl::clear_depth_full_target(0.f);
+            break;
+        case Kind::CustomSkin:
+            MH3_RENDER_PART(ModelDraw);
+            CustomSkins::RenderCustomSkin(
+                p.customSkins[record.payload],
+                p.draws.items[record.state[NATIVE_STATE_DRAW]],
+                p.lighting.items[record.state[NATIVE_STATE_LIGHTING]]);
+            forget();
             break;
         default:
             break;
@@ -1431,6 +1442,14 @@ void RecordNativeModelDraw(uint32_t item, bool deferred) {
     }
 }
 
+void RecordNativeCustomSkin(const CustomSkins::SkinDrawSubmission& submission) {
+    if (!NativeFramePacketRecording())
+        return;
+
+    recording->customSkins.push_back(submission);
+    Push(Kind::CustomSkin, uint32_t(recording->customSkins.size() - 1));
+}
+
 void RecordNativeDepthClear() {
     if (NativeFramePacketRecording())
         Push(Kind::DepthClear, 0);
@@ -1856,6 +1875,7 @@ void BeginNativeFramePacket(bool render) {
     // The heap frees since the last begin, before this packet's tasks and draws.
     QueueNativeTextureRetirements();
     ReleaseMovieFrameCopy();
+    CustomSkins::BeginFrame();
 }
 
 bool NativeFramePacketRecording() {

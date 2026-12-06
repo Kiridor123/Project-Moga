@@ -11,7 +11,7 @@ ANGLE_DIR="${MH3_ANGLE_DIR:-$ROOT_DIR/toolchain/windows/angle/angle-x64}"
 OPENSSL_DIR="${MH3_WIN_OPENSSL:-$ROOT_DIR/toolchain/windows/openssl}"
 BUILD_DIR="${MH3_WIN_BUILD:-$ROOT_DIR/build-windows-x64}"
 JOBS="${BUILD_JOBS:-$(nproc)}"
-APP_VERSION="${APP_VERSION:-v1.7}"
+APP_VERSION="${APP_VERSION:-v1.8}"
 STAGE_DIR="$ROOT_DIR/packaging/windows/ProjectMoga-Windows-${APP_VERSION}-x64"
 ZIP_OUT="$ROOT_DIR/release/Project-Moga-Windows-${APP_VERSION}-x64.zip"
 

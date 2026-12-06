@@ -6,6 +6,7 @@
 
 #include "abi_bridge.h"
 #include "monster_control.h"
+#include "rise_rumble.h"
 #include "guest_call.h"
 #include "ppc_runtime.h"
 
@@ -117,8 +118,11 @@ extern "C" void MH3_MonsterPartHitDamage(CpuContext* ctx) {
     const uint32_t monster = ctx->gpr[3];
     func_8011EF88(ctx);
     const int32_t dealt = int32_t(int16_t(ctx->gpr[3]));
-    if (dealt > 0 && monster != 0 && Memory::Read8(monster + 0x46A) != 0) {
-        TouchControls_OnMonsterDamage(monster, dealt);
+    if (dealt > 0 && monster != 0) {
+        RiseRumble::OnWeaponHitMonster(monster, dealt);
+        if (Memory::Read8(monster + 0x46A) != 0) {
+            TouchControls_OnMonsterDamage(monster, dealt);
+        }
     }
 }
 

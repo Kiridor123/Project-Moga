@@ -55,6 +55,9 @@ const char* Gamepad_GetActionName(int action, int lang);
 const char* Gamepad_GetActionDesc(int action, int lang);
 const char* Gamepad_GetInputName(int inputCode, int layout, int lang);
 bool Gamepad_IsConnected();
+bool Gamepad_ReadMenuInput(bool* up, bool* down, bool* left, bool* right,
+                           bool* a, bool* b, bool* lBtn, bool* rBtn,
+                           bool* zlBtn, bool* zrBtn, bool* startBtn);
 
 // Custom Keyboard Remapping (Desktop: Linux & Windows)
 int Keyboard_GetActionCount();

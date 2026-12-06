@@ -155,11 +155,11 @@ void Report(int signal, siginfo_t* info, void* context) {
                       signal, reinterpret_cast<void*>(host), named ? symbol.dli_sname : "?", reinterpret_cast<void*>(pc));
 #if defined(__ANDROID__)
         __android_log_print(ANDROID_LOG_FATAL, "MH3", "%s", hostMsg);
-        if (FILE* f = fopen("/sdcard/Download/oceantri_crash.txt", "a")) {
+        if (FILE* f = fopen("/sdcard/Download/project-moga_crash.txt", "a")) {
             fprintf(f, "%s", hostMsg);
             fclose(f);
         }
-        if (FILE* f2 = fopen("/storage/emulated/0/Download/oceantri_crash.txt", "a")) {
+        if (FILE* f2 = fopen("/storage/emulated/0/Download/project-moga_crash.txt", "a")) {
             fprintf(f2, "%s", hostMsg);
             fclose(f2);
         }
@@ -184,11 +184,11 @@ void Report(int signal, siginfo_t* info, void* context) {
         (void)!write(STDERR_FILENO, text, size_t(length) < sizeof(text) ? size_t(length) : sizeof(text) - 1);
 #if defined(__ANDROID__)
         __android_log_print(ANDROID_LOG_FATAL, "MH3", "%s", text);
-        if (FILE* f = fopen("/sdcard/Download/oceantri_crash.txt", "a")) {
+        if (FILE* f = fopen("/sdcard/Download/project-moga_crash.txt", "a")) {
             fprintf(f, "%s", text);
             fclose(f);
         }
-        if (FILE* f2 = fopen("/storage/emulated/0/Download/oceantri_crash.txt", "a")) {
+        if (FILE* f2 = fopen("/storage/emulated/0/Download/project-moga_crash.txt", "a")) {
             fprintf(f2, "%s", text);
             fclose(f2);
         }

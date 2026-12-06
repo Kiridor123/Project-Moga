@@ -101,7 +101,7 @@ bool IsMonsterCapturable(uint8_t kind, int32_t hp, int32_t maxHp) {
     return (static_cast<float>(hp) / static_cast<float>(maxHp)) <= threshold;
 }
 
-std::atomic<bool> g_enabled{true};
+std::atomic<bool> g_enabled{false};
 std::mutex g_mutex;
 uint32_t g_focusedWork = 0;
 bool g_userClearedFocus = false;

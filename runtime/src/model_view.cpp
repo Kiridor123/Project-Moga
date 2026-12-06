@@ -1,6 +1,7 @@
 // Thin ABI/callback boundary for 80071CAC. The portable C producer performs
 // typed CPU preparation; no GX, rendering fallback or anonymous pose marking.
 #include "abi_bridge.h"
+#include "custom_skins.h"
 #include "fatal.h"
 #include "g3d_native.h"
 #include "guest_span.h"
@@ -63,6 +64,7 @@ static uint32_t MatrixCount(const mh3_res_model& model) {
 // pose version of these arrays keeps them with the camera. Every view pass
 // (DMA, plain, locked cache) calls this with its registers r3, r5, r8, r7, r9.
 void PublishSkinView(uint32_t position, uint32_t world, uint32_t camera, uint32_t count, uint32_t reference) {
+    CustomSkins::NoteViewCamera(world, camera);
     // The reference is a handle (often on the caller's stack); its model
     // data keys the counts.
     uint32_t resource = 0;

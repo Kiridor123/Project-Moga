@@ -2,38 +2,51 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Platforms: Windows | Linux | Android](https://img.shields.io/badge/Platforms-Windows%20x64%20%7C%20Linux%20x86__64%20%7C%20Android%20ARM64-green.svg)](https://github.com/Kiridor123/Project-Moga)
-[![Latest Release](https://img.shields.io/badge/Release-v1.7-brightgreen.svg)](https://github.com/Kiridor123/Project-Moga/releases)
+[![Latest Release](https://img.shields.io/badge/Release-v1.8-brightgreen.svg)](https://github.com/Kiridor123/Project-Moga/releases)
 [![Crossplay: PC / Android / Consolas](https://img.shields.io/badge/Online-Crossplay%20MH3SP-orange.svg)](https://github.com/Kiridor123/Project-Moga/releases)
 
 **Project Moga** (anteriormente *OceanTriRecomp Android & Linux*) es una bifurcación multiplataforma de **[krisztsa/OceanTriRecomp](https://github.com/krisztsa/OceanTriRecomp)** que lleva **Monster Hunter Tri** de forma nativa a **Windows (x64)**, **Linux (x86_64 AppImage)** y **Android (ARM64)** mediante recompilación estática de código (AOT — *Ahead-of-Time*), logrando rendimiento nativo hasta 120 FPS y **multijugador online con crossplay total** sin necesidad de emulación pesada.
 
 ---
 
-## ✨ Novedades Destacadas (v1.7)
+## ✨ Novedades Destacadas (v1.8)
 
-- **🪟 Nuevo Port Nativo para Windows x64 con Crossplay Completo:**
-  - Versión portable lista para ejecutar (`Project-Moga-Windows-v1.7-x64.zip` — solo descomprimir y abrir `ProjectMoga.exe`), con respaldo automático de Vulkan a ANGLE Direct3D 11.
-  - **Crossplay total en Ciudad de Loc Lac (MH3SP / `mh3sp.com` y servidores LAN/privados):** gracias a la nueva capa nativa de red Winsock2, los cazadores de **Windows** pueden conectarse, compartir sala y cazar en tiempo real con jugadores de **Android, Linux y consolas reales (Wii / Wii U / Dolphin)**.
-- **🛡️ Armadura Superpuesta nativa (*Transmog / Layered Armor*):**
-  - Nueva opción **`Armadura Superp.`** integrada directamente dentro del Baúl de Objetos (en la Aldea y en Loc Lac).
-  - Permite cambiar la apariencia visual de **Casco, Pecho, Brazos, Cintura y Piernas** usando las armaduras forjadas en tu baúl, además de una opción para **ocultar el casco**, manteniendo intactas las estadísticas y habilidades de tu armadura equipada.
-  - Cambios visuales en vivo sobre el cazador 3D y soporte completo para pantalla táctil, mando y ratón/teclado.
-- **🎯 Cámara de Objetivo (*Target Camera* estilo MH3U / MH4U):**
-  - Fija monstruos grandes con medallas interactivas en pantalla (táctiles en Android o alternables con mando/teclado) e icono de calavera azul pulsante cuando un monstruo está listo para capturar.
-  - Pulsar `L` enfoca instantáneamente al monstruo fijado (o centra la cámara detrás del cazador si no hay objetivo seleccionado).
-- **🎮 Corrección de Gatillos `ZL` / `ZR` y Remapeo de Teclado:**
-  - **Solucionada la asignación de gatillos del mando (#22):** ahora los gatillos analógicos/digitales (`ZL`/`ZR` y `LT`/`RT`), su reasignación personalizada y el intercambio de gatillos funcionan correctamente en **Windows, Linux y Android** (incluyendo el control de nado con `ZL`/`ZR`).
-  - **Remapeo completo de teclado en PC** (Windows y Linux) desde el menú de Ajustes (`F1`).
-- **🛠️ Estabilidad Online y UI:**
-  - Corregido un cierre inesperado (*crash* `SIGSEGV` en `CaptureState`) al renderizar interfaz superpuesta en salas online de Loc Lac en Android y Linux.
-  - Corregido un error en Android donde cerrar el menú de Transmog volvía a abrirlo de inmediato por un toque residual del botón táctil `A`.
-  - Nuevo nombre e identidad visual (**Project Moga**) con iconos actualizados para Windows, Linux y Android.
+- **🎨 Skins 3D Personalizadas (`.glb`) + Conversor SFM → GLB con Visor 3D:**
+  - Soporte nativo para cargar modelos 3D personalizados en formato **glTF 2.0 (`.glb`)** con *GPU skinning* hasta 128 huesos, equipables en vivo desde el Baúl de Objetos (**`Armadura Superp.`** → pestaña **Skins**).
+  - Nueva herramienta en Python con **interfaz gráfica 3D OpenGL** y línea de comandos (`scripts/sfm_to_glb.py` y `scripts/sfm_to_glb_gui.py`) para convertir modelos de Source Filmmaker (`.mdl`, `.vvd`, `.dx90.vtx`, `.vmt`, `.vtf`, incluso dentro de `.zip`, `.rar` o `.7z`) a `.glb` listos para el juego.
+  - 📖 **Guía completa paso a paso:** consulta [`docs/SFM_TO_GLB_GUIDE.md`](docs/SFM_TO_GLB_GUIDE.md).
+- **🧭 Nuevo Menú Nativo `Opcs.` integrado en el Menú Select (`-`):**
+  - Construido 100 % con las texturas y fuente bitmap originales de Monster Hunter Tri en **5 idiomas** (Español, English, Français, Deutsch, Italiano) con **cambio de idioma instantáneo sin reiniciar**.
+  - Categorías dedicadas de **Gráficos**, **Sistemas** (2 páginas `1/2` y `2/2` con navegación estilo MH3), **Controles** (Diseño `.PNG`, Macros M1–M4, Mando y Teclado), **Logros** y **Guardado** (exportar, importar y respaldar partidas).
+- **💓 HUD Moderno estilo Monster Hunter Wilds (`HUD dinámico`):**
+  - Barra de vida con **electrocardiograma (ECG) reactivo** según combate, peligro o veneno, estela de daño, barra de stamina con límite de hambre y brillo de Zumo de Poder, indicador de filo curvo y **barra de oxígeno vertical en su posición original a la izquierda** con efecto de burbujas bajo el agua.
+  - Alineación exacta en **`4:3`**, **`16:9`** y **`Nativa` (ultrawide)**.
+- **📐 Editor Completo del HUD en Partida (`Opcs. -> Sistemas -> Página 2/2 -> Editar HUD`):**
+  - Mueve y escala (`40 %`–`180 %`) de forma independiente **todos los elementos del HUD** en vivo sobre la partida: **Reloj**, **Vida y Stamina**, **Oxígeno**, **Arma / Filo**, **Equipo (Cha-Cha/Jugadores)**, **Mapa**, **Objetos / Bolsa** y **Avisos / Otros**.
+  - Funciona con toque/arrastre, ratón, mando y teclado; se guarda automáticamente en `hud_layout.cfg`.
+- **🏹 Mecánicas Modernas Opcionales en `Sistemas`:**
+  - **Beber al andar (`Drink & Walk`):** camina o nada lentamente mientras consumes pociones y bebidas.
+  - **Ballesta móvil (`Mobile Bowgun`, estilo MH Rise):** apuntado sobre el hombro manteniendo `R` con retícula centrada, movimiento al disparar y recargar con animación de caminata de ballesta (`1004`/`1053`), transición suave en la columna y giro natural sin girar sobre el propio eje.
+  - **Vibración estilo MH Rise:** 3 niveles de intensidad (Suave, Normal, Fuerte) con retroalimentación háptica por golpes, rugidos, bloqueos y disparos.
+- **🎮 Compatibilidad Ampliada de Mandos y Vibración PS4 DualShock 4:**
+  - Habilitada la vibración por Bluetooth y USB en **PS4 DualShock 4** y **PS5 DualSense** (`SDL_HINT_JOYSTICK_ENHANCED_REPORTS`), además de Nintendo Switch Pro y Xbox.
+  - Nuevo soporte completo de respaldo **`SDL_Joystick` crudo** para mandos genéricos USB/Bluetooth que no figuran en la base de SDL (filtrado de sensores en Android, remapeo de botones genéricos, vibración `SDL_RumbleJoystick` y carga opcional de `gamecontrollerdb.txt` desde la carpeta `MH3`).
+- **🏷️ Rebrand Completo a `Project-Moga`:**
+  - Identidad unificada en Android (`com.projectmoga.mh3`, logs `project-moga_*.txt`), Linux (`~/.local/share/Project-Moga`) y Windows, manteniendo las partidas y datos de Android en `/storage/emulated/0/MH3`.
 
-### Mejoras heredadas de versiones anteriores (v1.6.5)
-- **Sistema de Logros Nativo (198 Logros — 3.814 pts):** 57 logros de la Aldea de Moga y 141 de Ciudad de Loc Lac con notificaciones emergentes y pestaña `Logros` en Ajustes (`F1` / `⚙`).
-- **Números de daño flotantes** (estilo MHW / Rise) en solitario y online.
-- **Físicas y temporizadores corregidos a 90 / 120 FPS**, corrección de cámara en agarres (*pin attacks*) y golpe de escudo de Lanza.
-- **Linux AppImage compilado en Debian 11 (`glibc 2.31+`)** para máxima compatibilidad entre distribuciones.
+### Mejoras heredadas de versiones anteriores (v1.7 / v1.6.5)
+- **Port Nativo para Windows x64 con Crossplay Completo** (Vulkan + respaldo ANGLE Direct3D 11 + Winsock2 para jugar en Loc Lac con Android, Linux y consolas Wii/Wii U/Dolphin).
+- **Armadura Superpuesta nativa (*Transmog / Layered Armor*)** desde el Baúl de Objetos.
+- **Cámara de Objetivo (*Target Camera* estilo MH3U / MH4U)** con medallas táctiles/mando e icono de captura pulsante.
+- **Sistema de Logros Nativo (198 Logros — 3.814 pts)**, **números de daño flotantes**, **físicas a 90 / 120 FPS** y **Linux AppImage en Debian 11 (`glibc 2.31+`)**.
+
+---
+
+## 📚 Documentación y Herramientas
+
+- **[Guía del Conversor de Skins SFM → GLB (`docs/SFM_TO_GLB_GUIDE.md`)](docs/SFM_TO_GLB_GUIDE.md):** cómo transformar modelos SFM (`.mdl`/`.vvd`/`.vtx`/`.vmt`/`.vtf`) a `.glb` con el visor 3D (`scripts/sfm_to_glb_gui.py`) o CLI (`scripts/sfm_to_glb.py`) e instalarlos en `mods/skins/`.
+- **[Registro Técnico de Cambios (`cambios.md`)](cambios.md):** historial detallado de mejoras, arquitectura y correcciones versión por versión.
+- **[Multijugador Online (`docs/online.md`)](docs/online.md):** detalles de conexión con `mh3sp.com` y crossplay.
 
 ---
 
@@ -94,18 +107,18 @@ Este proyecto es una bifurcación y extensión directa del trabajo de otros desa
 ## 📲 Instalación
 
 ### 🪟 Windows (x64 Portable — Crossplay completo)
-1. Dirígete a la sección de **[Releases](https://github.com/Kiridor123/Project-Moga/releases)** y descarga `Project-Moga-Windows-v1.7-x64.zip`.
+1. Dirígete a la sección de **[Releases](https://github.com/Kiridor123/Project-Moga/releases)** y descarga `Project-Moga-Windows-v1.8-x64.zip`.
 2. Descomprime el archivo ZIP en la carpeta de tu preferencia.
 3. Ejecuta `ProjectMoga.exe` y selecciona tu copia legal de *Monster Hunter Tri* (`.rvz` o `.iso` PAL `RMHP08`).
-4. Abre el menú de ajustes en cualquier momento con **`F1`** (incluye servidor online, mando, teclado, gráficos y logros).
+4. Abre el menú de opciones del port desde **Select (`-`) → `Opcs.`** en partida o con **`F1`** (incluye servidor online, mando, teclado, gráficos, sistemas, editor de HUD y logros).
 
 ### 🐧 Linux (x86_64 AppImage — compatible con `glibc 2.31+`)
-1. Descarga `Project-Moga-Linux-v1.7-x86_64.AppImage` desde **[Releases](https://github.com/Kiridor123/Project-Moga/releases)**.
-2. Dale permisos de ejecución (`chmod +x Project-Moga-Linux-v1.7-x86_64.AppImage`) y ejecútalo.
+1. Descarga `Project-Moga-Linux-v1.8-x86_64.AppImage` desde **[Releases](https://github.com/Kiridor123/Project-Moga/releases)**.
+2. Dale permisos de ejecución (`chmod +x Project-Moga-Linux-v1.8-x86_64.AppImage`) y ejecútalo.
 3. Selecciona tu copia legal de *Monster Hunter Tri* (`.rvz` / `.iso` PAL `RMHP08`) cuando se solicite.
 
 ### 📱 Android (ARM64)
-1. Dirígete a la sección de **[Releases](https://github.com/Kiridor123/Project-Moga/releases)** y descarga `Project-Moga-Android-v1.7-arm64.apk`.
+1. Dirígete a la sección de **[Releases](https://github.com/Kiridor123/Project-Moga/releases)** y descarga `Project-Moga-Android-v1.8-arm64.apk`.
 2. Instálalo en tu dispositivo Android (permite fuentes desconocidas si tu navegador lo solicita).
 3. Abre **Project Moga**. En la pantalla de bienvenida, selecciona tu copia legal de *Monster Hunter Tri* (`.iso` o `.rvz`, versión europea `RMHP08`).
 4. ¡A cazar!
@@ -127,13 +140,13 @@ Este proyecto es una bifurcación y extensión directa del trabajo de otros desa
 ```bash
 ./scripts/build-windows.sh
 ```
-Genera `release/Project-Moga-Windows-v1.7-x64.zip`.
+Genera `release/Project-Moga-Windows-v1.8-x64.zip`.
 
 ### Linux x86_64 AppImage (contenedor Debian 11 / `glibc 2.31`)
 ```bash
 ./scripts/build-linux-appimage.sh
 ```
-Genera `release/Project-Moga-Linux-v1.7-x86_64.AppImage`.
+Genera `release/Project-Moga-Linux-v1.8-x86_64.AppImage`.
 
 ### Android ARM64 APK
 ```bash

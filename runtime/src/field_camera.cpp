@@ -23,7 +23,9 @@
 //     old position. Here the count is in whole ticks and each step keeps t^s,
 //     so the blend takes as long as on the Wii.
 // At the stock 1/30 s step every one of these is the original.
+#include "bowgun_modern.h"
 #include "game_step.h"
+#include "rise_rumble.h"
 #include "guest_call.h"
 #include "port_check.h"
 #include "hunter_telemetry.h"
@@ -487,6 +489,7 @@ static void FieldCameraUpdatePort(CpuContext* ctx) {
 
     game.Call<VecAddInPlace>({cam + kEye, cam + kShakeEye});
     game.Call<VecAddInPlace>({cam + kTarget, cam + kShakeTarget});
+    RiseRumble::StepCameraShake(cam);
     game.Call<BindCamera>({cam, plw});
     game.Call<CameraLimit>({cam, cam, plw});
 
@@ -811,6 +814,9 @@ extern "C" void func_802B9C68(CpuContext* ctx);
 
 static void AimCameraPort(CpuContext* ctx) {
     const uint32_t cam = ctx->gpr[3];
+    if (BowgunModern::ApplyAimCamera(ctx, cam))
+        return;
+
     const double s = GameStep::Scale();
     const int32_t offset = int16_t(Memory::Read16(cam + kAimOffset));
     const int32_t goal = int16_t(Memory::Read16(cam + kAimSide)) < 0 ? -0x800 : 0x800;

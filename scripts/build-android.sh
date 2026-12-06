@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ANDROID_SDK_ROOT="${ANDROID_HOME:-/var/mnt/juegos_sdb2/MHFU/out/android-sdk}"
+ANDROID_SDK_ROOT="${ANDROID_HOME:-${ROOT_DIR}/toolchain/android-sdk}"
 ANDROID_NDK_ROOT="${ANDROID_NDK_HOME:-${ANDROID_SDK_ROOT}/ndk/28.2.13676358}"
 
 BUILD_DIR="${ROOT_DIR}/build-android"
@@ -18,8 +18,8 @@ cmake -S "${ROOT_DIR}/runtime" -B "${BUILD_DIR}" -G Ninja \
   -DMH3_AURORA_ROOT="${ROOT_DIR}/aurora-main" \
   -DAURORA_SDL3_PROVIDER=system \
   -DAURORA_SDL3_LINKAGE=shared \
-  -DCMAKE_FIND_ROOT_PATH="/var/mnt/juegos_sdb2/MHFU/out/release-android-mhfu/deps/sdl3-install" \
-  -DSDL3_DIR="/var/mnt/juegos_sdb2/MHFU/out/release-android-mhfu/deps/sdl3-install/lib/cmake/SDL3"
+  -DCMAKE_FIND_ROOT_PATH="${ROOT_DIR}/toolchain/android-deps/sdl3-install" \
+  -DSDL3_DIR="${ROOT_DIR}/toolchain/android-deps/sdl3-install/lib/cmake/SDL3"
 
 echo "=== 2. Building native libraries ==="
 cmake --build "${BUILD_DIR}" --target libmain.so libpng16.so --parallel "$(nproc)"

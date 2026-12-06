@@ -3,6 +3,7 @@
 #include "abi_bridge.h"
 #include "fatal.h"
 #include "guest_call.h"
+#include "hud_layout.h"
 #include "memory.h"
 #include "native_frame_packet.h"
 #include "native_graphics.h"
@@ -82,7 +83,11 @@ void Ortho(float top, float bottom, float left, float right, float nearPlane, fl
 }
 
 void ScreenOrtho(float nearPlane = 0, float farPlane = 1) {
-    Ortho(0, Memory::ReadFloat32(ScreenHeight), 0, Memory::ReadFloat32(ScreenWidth), nearPlane, farPlane);
+    const float sw = Memory::ReadFloat32(ScreenWidth);
+    const float sh = Memory::ReadFloat32(ScreenHeight);
+    float left = 0.0f, right = sw, top = 0.0f, bottom = sh;
+    HudLayout::GetActiveOrthoBounds(sw, sh, left, right, top, bottom);
+    Ortho(top, bottom, left, right, nearPlane, farPlane);
 }
 
 void RasterQuad(bool blend, bool depthTest) {
@@ -304,7 +309,11 @@ void ObserveShape(uint32_t flags, uint32_t count) {
     const auto stream = ShapeStream(flags, count);
     auto state = GetNativeDrawState();
 
-    if (!mh3_draw_ortho(state.projection, 0, Memory::ReadFloat32(ScreenHeight), 0, Memory::ReadFloat32(ScreenWidth), -10000, 10000))
+    const float sw = Memory::ReadFloat32(ScreenWidth);
+    const float sh = Memory::ReadFloat32(ScreenHeight);
+    float left = 0.0f, right = sw, top = 0.0f, bottom = sh;
+    HudLayout::GetActiveOrthoBounds(sw, sh, left, right, top, bottom);
+    if (!mh3_draw_ortho(state.projection, top, bottom, left, right, -10000, 10000))
         MH3_THROW(std::runtime_error("Native source observer has invalid screen dimensions"));
 
     state.perspective = 0;
@@ -1077,4 +1086,11 @@ extern "C" void MH3_NetMenuDrawSprites(CpuContext* cpu) {
         mh3_ui_rect(vertices, x, y, int16_t(x + width), int16_t(y + height), 0, rgba, s0, t0, s1, t1);
         DrawVertices(MH3_UI_QUADS, vertices, 4, true);
     }
+}
+
+void NativeUI_RefreshScreenOrtho() {
+    const float sw = Memory::ReadFloat32(ScreenWidth);
+    const float sh = Memory::ReadFloat32(ScreenHeight);
+    if (sw <= 1.0f || sh <= 1.0f) return;
+    ScreenOrtho(-10000, 10000);
 }

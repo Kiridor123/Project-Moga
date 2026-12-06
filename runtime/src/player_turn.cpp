@@ -12,6 +12,9 @@
 // amounts is per step: here each is GameStep::Share of it, the amount scaled
 // by the step length, so the player turns at the Wii's rate at any step
 // length. At the stock 1/30 s step every share is the amount: the original.
+#include "bowgun_modern.h"
+#include "drink_walk.h"
+#include "rise_rumble.h"
 #include "game_step.h"
 #include "guest_call.h"
 #include "port_check.h"
@@ -110,6 +113,11 @@ static void PlayerTurnPort(CpuContext* ctx) {
     GuestCall game{ctx};
     const Plw p{frame.Arg(3)};
     const uint32_t savedR30 = frame.Arg(30);
+    DrinkWalk::Step(ctx, p.base);
+    BowgunModern::StepPlayer(ctx, p.base);
+    RiseRumble::StepPlayer(ctx, p.base);
+    if (BowgunModern::IsHoldAimActive() && game.Call<MasterCheck>({p.base}) == 1)
+        return;
     auto act = [&](uint32_t kind, uint32_t action) {
         return game.Call<ActionCheck>({p.base, kind, action}) == 1;
     };

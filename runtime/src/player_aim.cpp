@@ -18,6 +18,7 @@
 // Unverified in play: checked against the original at the stock step through
 // the player port fuzz only (MH3_PORT_CHECK=P:0x8027A5E0, 64 states), never
 // played with a bowgun or at a variable step.
+#include "bowgun_modern.h"
 #include "game_step.h"
 #include "guest_call.h"
 #include "port_check.h"
@@ -69,6 +70,16 @@ static void PlAimInputPort(CpuContext* ctx) {
 
     if (game.Call<MasterCheck>({plw}) == 0 || (game.Call<MotionNo>({plw}) & 0xFFFF) != motion || int8_t(Memory::Read8(plw + kAimBlocked)) != 0)
         return;
+
+    if (BowgunModern::ShouldOverrideAimInput(plw)) {
+        if (mode == 0) {
+            if (motion == 1001)
+                game.Call<AimMotion>({plw, 1030, 1031});
+            else if (motion == 1050)
+                game.Call<AimMotion>({plw, 1080, 1081});
+        }
+        return;
+    }
 
     const auto aiming = [&] {
         return Memory::Read8(plw + kAiming) != 0 || Memory::Read8(plw + kScoped) != 0;

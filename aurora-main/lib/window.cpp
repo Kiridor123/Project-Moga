@@ -446,8 +446,9 @@ bool create_window(AuroraBackend backend) {
   }
 #endif
   (void)backend;
-#if defined(AURORA_ENABLE_GX) && !defined(AURORA_GXM) && !defined(AURORA_WEBGPU)
-  // ANGLE/Vulkan creates an EGL surface from the native HWND. OpenGL ES mode still uses SDL GL.
+#if defined(AURORA_ENABLE_GX) && !defined(AURORA_GXM) && !defined(AURORA_WEBGPU) && !(defined(AURORA_ANGLE_VULKAN) && defined(_WIN32))
+  // Non-ANGLE platforms create an SDL OpenGL ES context. On Windows with ANGLE,
+  // both Vulkan and D3D11/OpenGL create an EGL surface directly from the native HWND.
   if (backend != BACKEND_VULKAN) {
     flags |= SDL_WINDOW_OPENGL;
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
@@ -572,6 +573,22 @@ bool initialize() {
       SDL_HINT_SCREENSAVER_INHIBIT_ACTIVITY_NAME, SDL_GetError());
   TRY(SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_GAMECUBE_RUMBLE_BRAKE, "1"), "Error setting {}: {}",
       SDL_HINT_JOYSTICK_HIDAPI_GAMECUBE_RUMBLE_BRAKE, SDL_GetError());
+
+  // Broad gamepad & rumble compatibility (PS4 DualShock 4 BT/USB rumble, DualSense, Switch, Xbox, generic DirectInput/HID)
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_JOY_CONS, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX_360, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX_ONE, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STADIA, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_LUNA, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_DIRECTINPUT, "1");
+  SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "1");
+  SDL_SetHint(SDL_HINT_XINPUT_ENABLED, "1");
 
   TRY(SDL_DisableScreenSaver(), "Error disabling screensaver: {}", SDL_GetError());
 

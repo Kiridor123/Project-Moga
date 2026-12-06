@@ -1,4 +1,4 @@
-package com.oceantri.mh3;
+package com.projectmoga.mh3;
 
 import android.Manifest;
 import android.app.AlertDialog;
@@ -36,8 +36,8 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 
-public class OceanTriActivity extends SDLActivity {
-    private static final String TAG = "MH3";
+public class ProjectMogaActivity extends SDLActivity {
+    private static final String TAG = "Project-Moga";
     private static final int REQUEST_STORAGE_PERMS = 1001;
     private static final int REQUEST_PICK_ROM_COPY = 1002;
     private static final int REQUEST_PICK_ROM_SELECT = 1003;
@@ -63,7 +63,7 @@ public class OceanTriActivity extends SDLActivity {
             if (!logDir.exists()) {
                 logDir.mkdirs();
             }
-            File logFile = new File(logDir, "oceantri_log.txt");
+            File logFile = new File(logDir, "project-moga_log.txt");
             FileWriter fw = new FileWriter(logFile, true);
             fw.write(line + "\n");
             fw.close();
@@ -115,7 +115,7 @@ public class OceanTriActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        log("OceanTriActivity.onCreate() called");
+        log("ProjectMogaActivity.onCreate() called");
 
         // Request 120Hz high refresh rate display mode
         setHighRefreshRate();
@@ -133,7 +133,7 @@ public class OceanTriActivity extends SDLActivity {
                     if (!crashDir.exists()) {
                         crashDir.mkdirs();
                     }
-                    File crashFile = new File(crashDir, "oceantri_crash.txt");
+                    File crashFile = new File(crashDir, "project-moga_crash.txt");
                     FileWriter fw = new FileWriter(crashFile, true);
                     fw.write("UNCAUGHT EXCEPTION in thread " + t.getName() + ":\n" + stackTrace + "\n");
                     fw.close();
@@ -165,17 +165,17 @@ public class OceanTriActivity extends SDLActivity {
 
     @Override
     protected void main() {
-        log("OceanTriActivity.main() thread waiting for ROM ready...");
+        log("ProjectMogaActivity.main() thread waiting for ROM ready...");
         while (!mRomReady && !isFinishing()) {
             try {
                 Thread.sleep(100);
             } catch (InterruptedException ignored) {}
         }
         if (isFinishing()) {
-            log("OceanTriActivity.main() aborting because activity is finishing");
+            log("ProjectMogaActivity.main() aborting because activity is finishing");
             return;
         }
-        log("OceanTriActivity.main() ROM ready! Launching native main() with: " + sRomPath);
+        log("ProjectMogaActivity.main() ROM ready! Launching native main() with: " + sRomPath);
         super.main();
     }
 
@@ -272,7 +272,7 @@ public class OceanTriActivity extends SDLActivity {
 
     private void showRomSelectPrompt() {
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("Monster Hunter Tri");
+        builder.setTitle("Project Moga");
         builder.setMessage(
             "Por favor selecciona una opción para la ROM del juego (.rvz / .iso):\n\n" +
             "• Copiar ROM: Selecciona tu archivo y la aplicación lo moverá/copiará a la carpeta /storage/emulated/0/MH3/ para iniciar siempre directamente.\n\n" +
@@ -545,7 +545,7 @@ public class OceanTriActivity extends SDLActivity {
                         public void run() {
                             progressDialog.dismiss();
                             if (targetFile.exists()) targetFile.delete();
-                            AlertDialog.Builder b = new AlertDialog.Builder(OceanTriActivity.this);
+                            AlertDialog.Builder b = new AlertDialog.Builder(ProjectMogaActivity.this);
                             b.setTitle("Error al copiar ROM");
                             b.setMessage("Ocurrió un error al copiar el archivo:\n" + e.getMessage());
                             b.setPositiveButton("Reintentar", new DialogInterface.OnClickListener() {
@@ -706,7 +706,7 @@ public class OceanTriActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
-        log("OceanTriActivity.onDestroy() called - terminating process cleanly");
+        log("ProjectMogaActivity.onDestroy() called - terminating process cleanly");
         super.onDestroy();
         android.os.Process.killProcess(android.os.Process.myPid());
         System.exit(0);
@@ -714,16 +714,16 @@ public class OceanTriActivity extends SDLActivity {
 
     private String findGameRom() {
         List<File> searchDirs = new ArrayList<>();
-        searchDirs.add(new File("/storage/emulated/0/Download"));
         searchDirs.add(new File("/storage/emulated/0/MH3"));
-        searchDirs.add(new File("/storage/emulated/0/OceanTri"));
+        searchDirs.add(new File("/storage/emulated/0/Download"));
+        searchDirs.add(new File("/storage/emulated/0/Project-Moga"));
         searchDirs.add(new File("/storage/emulated/0/Wii"));
         searchDirs.add(new File("/storage/emulated/0/ROMs"));
         searchDirs.add(new File("/storage/emulated/0/Games"));
         searchDirs.add(new File("/storage/emulated/0"));
-        searchDirs.add(new File("/sdcard/Download"));
         searchDirs.add(new File("/sdcard/MH3"));
-        searchDirs.add(new File("/sdcard/OceanTri"));
+        searchDirs.add(new File("/sdcard/Download"));
+        searchDirs.add(new File("/sdcard/Project-Moga"));
         searchDirs.add(new File("/sdcard/Wii"));
         searchDirs.add(new File("/sdcard"));
         File extFiles = getExternalFilesDir(null);

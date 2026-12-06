@@ -1,5 +1,6 @@
 #include "touch_controls.h"
 #include "language.h"
+#include "widescreen.h"
 #include "mh3_frame_rate_control.h"
 #if defined(ANDROID) || defined(__ANDROID__)
 #include <SDL3/SDL.h>
@@ -125,10 +126,10 @@ void AppendCrashLog(std::string_view what, const CpuContext* cpu) noexcept {
     SystemBridge::DumpCpuState(report, cpu);
     const std::string text = report.str();
 #if defined(ANDROID) || defined(__ANDROID__)
-    __android_log_print(ANDROID_LOG_FATAL, "MH3", "MH3 CRASH REPORT:\n%s", text.c_str());
+    __android_log_print(ANDROID_LOG_FATAL, "Project-Moga", "Project-Moga CRASH REPORT:\n%s", text.c_str());
     std::error_code lec;
     std::filesystem::create_directories("/storage/emulated/0/MH3/logs", lec);
-    if (FILE* f = fopen("/storage/emulated/0/MH3/logs/oceantri_crash.txt", "a")) {
+    if (FILE* f = fopen("/storage/emulated/0/MH3/logs/project-moga_crash.txt", "a")) {
         fputs(text.c_str(), f);
         fputc('\n', f);
         fclose(f);
@@ -685,10 +686,10 @@ bool PrepareGameData(const char* rom) {
             searchPaths = {
                 "/storage/emulated/0/MH3",
                 "/sdcard/MH3",
+                "/storage/emulated/0/Project-Moga",
+                "/sdcard/Project-Moga",
                 "/storage/emulated/0/Download",
                 "/sdcard/Download",
-                "/storage/emulated/0/OceanTri",
-                "/sdcard/OceanTri",
                 "/storage/emulated/0/ROMs",
                 "/sdcard/ROMs",
                 "/storage/emulated/0/Games",
@@ -1015,7 +1016,7 @@ int main(int argc, char** argv) {
                 std::string readmePath = "/storage/emulated/0/MH3/textures/INSTRUCCIONES.txt";
                 if (!std::filesystem::exists(readmePath)) {
                     if (FILE* rf = fopen(readmePath.c_str(), "w")) {
-                        fputs("=== MONSTER HUNTER TRI - TEXTURAS HD ===\n"
+                        fputs("=== PROJECT-MOGA (MONSTER HUNTER TRI) - TEXTURAS HD ===\n"
                               "Coloca aqui tu carpeta de texturas HD de Dolphin (ejemplo: RMHE08 o RMHP08)\n"
                               "o directamente los archivos de textura .png / .dds con formato tex1_*.\n"
                               "El juego las cargara automaticamente al iniciar.\n", rf);
@@ -1023,7 +1024,7 @@ int main(int argc, char** argv) {
                     }
                 }
             }
-            FILE* logFile = fopen("/storage/emulated/0/MH3/logs/game_log.txt", "a");
+            FILE* logFile = fopen("/storage/emulated/0/MH3/logs/project-moga_game_log.txt", "a");
             while ((r = read(fd, buf, sizeof(buf) - 1)) > 0) {
                 if (r > 0 && buf[r - 1] == '\n') --r;
                 buf[r] = '\0';
@@ -1105,22 +1106,27 @@ int main(int argc, char** argv) {
         std::cout << "MH3: Language set to " << langCode << " (sys=" << unsigned(sysLang) << ")\n";
 #endif
 
-        // Graphics setting: Default to Wii Original (scale 1.0x, resIdx=0, VSync=1)
+        // Graphics setting: Default to Wii Original (1x, 4:3, 30 FPS, VSync ON, FPS Counter ON, Bloom OFF)
         std::string gfxPath = std::string(userDir) + "/MH3UI.graphics";
-        int msaa = 1, vsync = 1, resIdx = 0, fpsLimit = 60, aspect = 0, showFps = 1, fullscreen = 0;
+        int msaa = 1, vsync = 1, resIdx = 0, fpsLimit = 30, aspect = 2, showFps = 1, fullscreen = 0;
         {
             std::ifstream in(gfxPath);
             if (in >> msaa >> vsync >> resIdx >> fpsLimit >> aspect >> showFps) {
                 in >> fullscreen;
                 resIdx = std::clamp(resIdx, 0, 5);
+                aspect = std::clamp(aspect, 0, 2);
                 MH3FrameRateControl::SetTargetFPS(fpsLimit);
             } else {
                 std::ofstream out(gfxPath);
-                if (out) out << "1 1 0 60 0 1 0\n";
+                if (out) out << "1 1 0 30 2 1 0 1 1 0\n";
                 resIdx = 0;
-                MH3FrameRateControl::SetTargetFPS(60);
+                aspect = 2;
+                fpsLimit = 30;
+                showFps = 1;
+                MH3FrameRateControl::SetTargetFPS(30);
             }
         }
+        SetWidescreenSetting(aspect != 2);
         constexpr const char* scales[] = { "1.0", "1.6071429", "2.4107143", "3.2142857", "4.8214286", "0.0" };
         setenv("MH3_RENDER_SCALE", scales[resIdx], 1);
         if (fullscreen != 0) {
@@ -1449,12 +1455,12 @@ int main(int argc, char** argv) {
 #if defined(__cpp_exceptions)
     catch (const std::exception& error) {
 #if defined(ANDROID) || defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_FATAL, "MH3", "FATAL EXCEPTION in main(): %s", error.what());
-        if (FILE* f = fopen("/sdcard/Download/oceantri_crash.txt", "a")) {
+        __android_log_print(ANDROID_LOG_FATAL, "Project-Moga", "FATAL EXCEPTION in main(): %s", error.what());
+        if (FILE* f = fopen("/sdcard/Download/project-moga_crash.txt", "a")) {
             fprintf(f, "FATAL EXCEPTION: %s\n", error.what());
             fclose(f);
         }
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "MH3 Error", error.what(), nullptr);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Project Moga - Error", error.what(), nullptr);
         std::this_thread::sleep_for(std::chrono::seconds(3));
 #endif
         std::cerr << "MH3 runtime stopped: " << error.what() << '\n';

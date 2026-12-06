@@ -10,7 +10,7 @@ public:
     ~AngleVulkanContext();
     AngleVulkanContext(const AngleVulkanContext&) = delete;
     AngleVulkanContext& operator=(const AngleVulkanContext&) = delete;
-    bool initialize(SDL_Window* window) noexcept;
+    bool initialize(SDL_Window* window, bool preferVulkan = true) noexcept;
     void shutdown() noexcept;
     bool make_current(bool current) noexcept;
     bool swap_buffers() noexcept;

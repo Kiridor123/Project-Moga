@@ -1631,7 +1631,8 @@ void HandleEvents(const AuroraEvent* events) noexcept {
     for (const AuroraEvent* e = events; e->type != AURORA_NONE; ++e) {
         if (e->type != AURORA_SDL_EVENT || e->sdl.type != SDL_EVENT_KEY_DOWN || e->sdl.key.repeat) continue;
         const SDL_Keycode k = e->sdl.key.key;
-        if (k == SDLK_ESCAPE || k == SDLK_F1) { EnsureWindows(); SetVisible(!g_panelVisible); }
+        // F1 disabled so players use the native in-game Select (-) "Opcs." menu (overlay preserved)
+        if (k == SDLK_ESCAPE && g_panelVisible) { EnsureWindows(); SetVisible(false); }
     }
 }
 void Pump() noexcept {

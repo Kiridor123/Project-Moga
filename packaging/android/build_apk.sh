@@ -3,8 +3,16 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-ANDROID_SDK_ROOT="${ANDROID_HOME:-/var/mnt/juegos_sdb2/MHFU/out/android-sdk}"
-SDK_BUILD_TOOLS="${ANDROID_SDK_ROOT}/build-tools/35.0.0"
+ANDROID_SDK_ROOT="${ANDROID_HOME:-${PROJECT_ROOT}/toolchain/android-sdk}"
+if [ -d "${ANDROID_SDK_ROOT}/build-tools/36.0.0" ]; then
+    SDK_BUILD_TOOLS="${ANDROID_SDK_ROOT}/build-tools/36.0.0"
+elif [ -d "${ANDROID_SDK_ROOT}/build-tools/35.0.0" ]; then
+    SDK_BUILD_TOOLS="${ANDROID_SDK_ROOT}/build-tools/35.0.0"
+elif [ -d "${HOME}/Android/Sdk/build-tools/36.0.0" ]; then
+    SDK_BUILD_TOOLS="${HOME}/Android/Sdk/build-tools/36.0.0"
+else
+    SDK_BUILD_TOOLS="$(ls -d "${ANDROID_SDK_ROOT}"/build-tools/* 2>/dev/null | sort -V | tail -n 1)"
+fi
 ANDROID_JAR="${ANDROID_SDK_ROOT}/platforms/android-35/android.jar"
 NDK_STRIP="${ANDROID_NDK_HOME:-${ANDROID_SDK_ROOT}/ndk/28.2.13676358}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
 
@@ -54,7 +62,7 @@ echo "=== 6. Preparing and Stripping Native Libraries ==="
 mkdir -p "${BUILD_DIR}/apk_root/lib/arm64-v8a"
 cp "${PROJECT_ROOT}/build-android/libmain.so" "${BUILD_DIR}/apk_root/lib/arm64-v8a/libmain.so"
 cp "${PROJECT_ROOT}/build-android/_deps/png-build/libpng16.so" "${BUILD_DIR}/apk_root/lib/arm64-v8a/libpng16.so"
-cp "/var/mnt/juegos_sdb2/MHFU/out/release-android-mhfu/deps/sdl3-install/lib/libSDL3.so" "${BUILD_DIR}/apk_root/lib/arm64-v8a/libSDL3.so"
+cp "${PROJECT_ROOT}/toolchain/android-deps/sdl3-install/lib/libSDL3.so" "${BUILD_DIR}/apk_root/lib/arm64-v8a/libSDL3.so"
 
 "${NDK_STRIP}" --strip-all "${BUILD_DIR}/apk_root/lib/arm64-v8a/libmain.so"
 "${NDK_STRIP}" --strip-all "${BUILD_DIR}/apk_root/lib/arm64-v8a/libpng16.so"
@@ -75,7 +83,9 @@ if [ ! -f "${KEYSTORE}" ]; then
     keytool -genkeypair -v -keystore "${KEYSTORE}" -alias oceantri -keyalg RSA -keysize 2048 -validity 10000 \
         -storepass oceantrikey -keypass oceantrikey -dname "CN=OceanTri, OU=Gaming, O=Recomp, L=City, S=State, C=US"
 fi
-OUTPUT_APK="${BUILD_DIR}/OceanTriRecomp-Android-v1.6.5-arm64.apk"
+APP_VERSION="${APP_VERSION:-v1.8}"
+APK_NAME="Project-Moga-Android-${APP_VERSION}-arm64.apk"
+OUTPUT_APK="${BUILD_DIR}/${APK_NAME}"
 rm -f "${OUTPUT_APK}"
 "${SDK_BUILD_TOOLS}/apksigner" sign \
     --ks "${KEYSTORE}" \
@@ -91,10 +101,10 @@ rm -f "${OUTPUT_APK}"
 echo "=== 10. Copying release APK ==="
 DEST_DIR="${PROJECT_ROOT}/release"
 mkdir -p "${DEST_DIR}"
-cp "${OUTPUT_APK}" "${DEST_DIR}/OceanTriRecomp-Android-v1.6.5-arm64.apk"
+cp "${OUTPUT_APK}" "${DEST_DIR}/${APK_NAME}"
 if [ -d "/var/mnt/juegos_sdb2/OceanTriRecomp Alpha 1.3" ]; then
-    cp "${OUTPUT_APK}" "/var/mnt/juegos_sdb2/OceanTriRecomp Alpha 1.3/OceanTriRecomp-Android-v1.6.5-arm64.apk"
+    cp "${OUTPUT_APK}" "/var/mnt/juegos_sdb2/OceanTriRecomp Alpha 1.3/${APK_NAME}"
 fi
 
 echo "=== APK Successfully Built ==="
-ls -lh "${DEST_DIR}/OceanTriRecomp-Android-v1.6.5-arm64.apk"
+ls -lh "${DEST_DIR}/${APK_NAME}"

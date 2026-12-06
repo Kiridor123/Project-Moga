@@ -27,11 +27,11 @@ inline void (*fatalReportHook)(const char* what) = nullptr;
 
 #if defined(ANDROID) || defined(__ANDROID__)
     __android_log_print(ANDROID_LOG_FATAL, "MH3", "MH3 runtime stopped: %s", what ? what : "unknown");
-    if (FILE* f = fopen("/sdcard/Download/oceantri_crash.txt", "a")) {
+    if (FILE* f = fopen("/sdcard/Download/project-moga_crash.txt", "a")) {
         fprintf(f, "MH3 FATAL: %s\n", what ? what : "unknown");
         fclose(f);
     }
-    if (FILE* f2 = fopen("/storage/emulated/0/Download/oceantri_crash.txt", "a")) {
+    if (FILE* f2 = fopen("/storage/emulated/0/Download/project-moga_crash.txt", "a")) {
         fprintf(f2, "MH3 FATAL: %s\n", what ? what : "unknown");
         fclose(f2);
     }

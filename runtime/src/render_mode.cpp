@@ -51,7 +51,7 @@ std::optional<bool> WidescreenSetting() {
         if (const char* value = std::getenv("MH3_WIDESCREEN"); value && *value)
             return value[0] != '0';
 
-        return true;
+        return false;
     }();
     return environment;
 }

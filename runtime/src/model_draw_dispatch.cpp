@@ -1,6 +1,7 @@
 // Thin RMHP08 ABI adapters. Typed C owns draw order, resource selection and
 // the authored sort; retained handlers and renderer callbacks stay at this seam.
 #include "abi_bridge.h"
+#include "custom_skins.h"
 #include "fatal.h"
 #include "guest_span.h"
 #include "frame_split.h"
@@ -370,6 +371,8 @@ struct Scene {
             break;
         case 6:
         case 7: {
+            if (CustomSkins::InterceptModelSceneDraw(owner, task == 7))
+                break;
             auto ops = s.Ops();
             Checked((task == 6 ? mh3_model_scene_opa : mh3_model_scene_xlu)(&ops, Bytes(owner, 0x148), owner, argument, options));
             break;
@@ -480,6 +483,8 @@ extern "C" void MH3_ModelSceneTask(CpuContext* cpu) {
 }
 REGISTER_NATIVE_FUNCTION_AS(0x8007DE60, MH3_ModelSceneTask, "ModelSceneTask");
 extern "C" void MH3_ModelSceneXlu(CpuContext* cpu) {
+    if (CustomSkins::InterceptModelSceneDraw(cpu->gpr[3], true))
+        return;
     GuestFrame frame(cpu, 0x20);
     Scene s{{cpu}, frame[0x10]};
     auto ops = s.Ops();
@@ -487,6 +492,8 @@ extern "C" void MH3_ModelSceneXlu(CpuContext* cpu) {
 }
 REGISTER_NATIVE_FUNCTION_AS(0x8007DD1C, MH3_ModelSceneXlu, "ModelSceneXlu");
 extern "C" void MH3_ModelSceneOpa(CpuContext* cpu) {
+    if (CustomSkins::InterceptModelSceneDraw(cpu->gpr[3], false))
+        return;
     GuestFrame frame(cpu, 0x20);
     Scene s{{cpu}, frame[0x10]};
     auto ops = s.Ops();

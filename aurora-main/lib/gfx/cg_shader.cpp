@@ -670,9 +670,35 @@ bool try_convert(std::string_view input, Stage stage, std::string& cg, std::stri
   if (input.size() > (1u << 20))
     return fail(error, "shader exceeds supported source size");
 
-  std::string source(input);
-  source = std::regex_replace(source, std::regex("^precision[^;]*;[ \\t]*$", std::regex::multiline), "");
-  source = std::regex_replace(source, std::regex("^#(?:version|line)[^\\n]*", std::regex::multiline), "");
+  std::string source;
+  source.reserve(input.size());
+  for (size_t pos = 0; pos < input.size();) {
+    const size_t nl = input.find('\n', pos);
+    const size_t end = (nl == std::string_view::npos) ? input.size() : nl;
+    const std::string_view line = input.substr(pos, end - pos);
+    const bool isDirective = line.rfind("#version", 0) == 0 || line.rfind("#line", 0) == 0;
+    bool isPrecision = false;
+    if (line.rfind("precision", 0) == 0) {
+      const size_t semi = line.find(';');
+      if (semi != std::string_view::npos) {
+        isPrecision = true;
+        for (size_t k = semi + 1; k < line.size(); ++k) {
+          if (line[k] != ' ' && line[k] != '\t' && line[k] != '\r') {
+            isPrecision = false;
+            break;
+          }
+        }
+      }
+    }
+    if (!isDirective && !isPrecision)
+      source.append(line.data(), line.size());
+    if (nl != std::string_view::npos) {
+      source.push_back('\n');
+      pos = nl + 1;
+    } else {
+      break;
+    }
+  }
   source = std::regex_replace(source, std::regex("\\b(?:highp|mediump|lowp)\\s+"), "");
 
   // Remove the generated texture word-buffer helper; native Cg uses BUFFERs.

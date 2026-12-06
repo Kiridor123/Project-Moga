@@ -1,6 +1,13 @@
 #include "touch_controls.h"
 #include "layered_armor.h"
+#include "custom_skins.h"
 #include "target_camera.h"
+#include "drink_walk.h"
+#include "bowgun_modern.h"
+#include "rise_rumble.h"
+#include "wilds_hud.h"
+#include "hud_layout.h"
+#include "start_port_menu.h"
 #include "android_keyboard.h"
 #include "droid_sans_atlas.h"
 #include "language.h"
@@ -80,6 +87,9 @@ const char* Gamepad_GetActionName(int action, int lang);
 const char* Gamepad_GetActionDesc(int action, int lang);
 const char* Gamepad_GetInputName(int inputCode, int layout, int lang);
 bool Gamepad_IsConnected();
+bool Gamepad_ReadMenuInput(bool* up, bool* down, bool* left, bool* right,
+                           bool* a, bool* b, bool* lBtn, bool* rBtn,
+                           bool* zlBtn, bool* zrBtn, bool* startBtn);
 int Keyboard_GetActionCount();
 int Keyboard_GetBinding(int action);
 void Keyboard_SetBinding(int action, int scancode);
@@ -204,6 +214,7 @@ public:
         LoadLayoutConfig();
         LoadSkinConfig();
         LoadAchievements();
+        HudLayout::LoadConfig();
         NoteTouchActivity();
     }
 
@@ -250,7 +261,31 @@ public:
         PointerControls::SetTouchActive(false);
     }
 
-    bool IsMenuOpen() const { return m_menuOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen(); }
+    bool IsStartPortMenuActive() const { return m_portMenuMode != 0; }
+    bool IsStartPortMenuBlocking() const {
+        return (m_portMenuMode != 0) || (m_portMenuWaitRelease && NowMs() < m_portMenuGuardUntilMs);
+    }
+    bool IsAnyModalOpen() const {
+        return m_menuOpen || m_langSubmenuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen ||
+               m_achievementsModalOpen || m_folderPickerOpen || m_nativeDialogWaiting ||
+               m_skinEditMode || m_editMode || m_hudEditMode;
+    }
+    bool IsMenuOpen() const {
+        return IsAnyModalOpen() || LayeredArmor::IsMenuOpen() || IsStartPortMenuBlocking();
+    }
+    void SyncDesktopCursorForModals() {
+#if !defined(__ANDROID__)
+        if (SDL_Window* win = aurora_get_window()) {
+            if (IsAnyModalOpen()) {
+                SDL_ShowCursor();
+                SDL_SetWindowRelativeMouseMode(win, false);
+            } else {
+                SDL_HideCursor();
+                SDL_SetWindowRelativeMouseMode(win, true);
+            }
+        }
+#endif
+    }
     void ToggleMenu() { SetMenuOpen(!m_menuOpen); }
     void SetMenuOpen(bool open) {
         m_menuOpen = open;
@@ -260,17 +295,7 @@ public:
             m_langSubmenuOpen = false;
         }
         NoteTouchActivity();
-#if !defined(__ANDROID__)
-        if (SDL_Window* win = aurora_get_window()) {
-            if (m_menuOpen || m_langSubmenuOpen) {
-                SDL_ShowCursor();
-                SDL_SetWindowRelativeMouseMode(win, false);
-            } else {
-                SDL_HideCursor();
-                SDL_SetWindowRelativeMouseMode(win, true);
-            }
-        }
-#endif
+        SyncDesktopCursorForModals();
     }
 
     void OpenLanguageSubmenu() {
@@ -480,8 +505,31 @@ public:
             HandleEditModeTouchDown(id, px, py);
             return;
         }
+        if (m_hudEditMode) {
+            HandleHudEditTouchDown(id, px, py);
+            return;
+        }
 
-        if (m_skinEditMode || m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen()) {
+        if (m_skinEditMode || m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_achievementsModalOpen || m_folderPickerOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen()) {
+            BeginUiPointerDown(int(id), px, py);
+            return;
+        }
+        if (IsStartPortMenuActive()) {
+            bool hitsUi = false;
+            for (const auto& hz : m_hitZones) {
+                if (px >= hz.x && px <= hz.x + hz.w && py >= hz.y && py <= hz.y + hz.h) {
+                    hitsUi = true;
+                    break;
+                }
+            }
+            if (hitsUi || !m_touchVisible) {
+                BeginUiPointerDown(int(id), px, py);
+                return;
+            }
+            // Fall through so on-screen touch buttons & virtual stick can also navigate Opcs.
+        }
+        if (m_opcsTabHitW > 0.0f && px >= m_opcsTabHitX && px <= m_opcsTabHitX + m_opcsTabHitW &&
+            py >= m_opcsTabHitY && py <= m_opcsTabHitY + m_opcsTabHitH) {
             BeginUiPointerDown(int(id), px, py);
             return;
         }
@@ -495,15 +543,9 @@ public:
             }
         }
 
-        // Gameplay: Check Gear button tap
+        // Gameplay: Target camera badge tap (floating gear icon hidden — port options live in Select (-) "Opcs.")
+        (void)gearHidden;
         if (TryTapTargetBadge(px, py)) {
-            return;
-        }
-        float gdx = px - m_gearPos.x;
-        float gdy = py - m_gearPos.y;
-        if (gdx * gdx + gdy * gdy <= (m_gearRadius * 1.8f) * (m_gearRadius * 1.8f)) {
-            if (gearHidden) return;
-            SetMenuOpen(true);
             return;
         }
 
@@ -600,8 +642,12 @@ public:
             }
             return;
         }
+        if (m_hudEditMode) {
+            HandleHudEditTouchMove(id, px, py);
+            return;
+        }
 
-        if (m_skinEditMode || m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen()) {
+        if (m_skinEditMode || m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_achievementsModalOpen || m_folderPickerOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen() || (IsStartPortMenuActive() && m_uiPointerId == int(id))) {
             UpdateUiPointerMove(int(id), px, py);
             return;
         }
@@ -658,6 +704,10 @@ public:
             }
             return;
         }
+        if (m_hudEditMode) {
+            HandleHudEditTouchUp(id);
+            return;
+        }
 
         // Always release any gameplay touch state bound to this finger so buttons never
         // stay stuck if a modal (e.g. Transmog or Settings) opened while a finger was down.
@@ -686,7 +736,7 @@ public:
             m_cameraTouchActive = false;
         }
 
-        if (m_skinEditMode || m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen() || m_uiPointerId == int(id)) {
+        if (m_skinEditMode || m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_achievementsModalOpen || m_folderPickerOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen() || IsStartPortMenuActive() || m_uiPointerId == int(id)) {
             EndUiPointerUp(int(id));
             return;
         }
@@ -700,7 +750,16 @@ public:
             HandleEditModeTouchDown(1, px, py);
             return;
         }
-        if (m_skinEditMode || m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen()) {
+        if (m_hudEditMode) {
+            HandleHudEditTouchDown(-99, px, py);
+            return;
+        }
+        if (m_skinEditMode || m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_achievementsModalOpen || m_folderPickerOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen() || IsStartPortMenuActive()) {
+            BeginUiPointerDown(-99, px, py);
+            return;
+        }
+        if (m_opcsTabHitW > 0.0f && px >= m_opcsTabHitX && px <= m_opcsTabHitX + m_opcsTabHitW &&
+            py >= m_opcsTabHitY && py <= m_opcsTabHitY + m_opcsTabHitH) {
             BeginUiPointerDown(-99, px, py);
             return;
         }
@@ -712,14 +771,8 @@ public:
                 return;
             }
         }
+        (void)gearHidden;
         if (TryTapTargetBadge(px, py)) {
-            return;
-        }
-        float gdx = px - m_gearPos.x;
-        float gdy = py - m_gearPos.y;
-        if (gdx * gdx + gdy * gdy <= (m_gearRadius * 2.0f) * (m_gearRadius * 2.0f)) {
-            if (gearHidden) return;
-            ToggleMenu();
             return;
         }
     }
@@ -731,7 +784,11 @@ public:
             m_editFingerId = -1;
             return;
         }
-        if (m_skinEditMode || m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen() || m_uiPointerId == -99) {
+        if (m_hudEditMode) {
+            HandleHudEditTouchUp(-99);
+            return;
+        }
+        if (m_skinEditMode || m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_achievementsModalOpen || m_folderPickerOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen() || IsStartPortMenuActive() || m_uiPointerId == -99) {
             EndUiPointerUp(-99);
             return;
         }
@@ -749,7 +806,11 @@ public:
             }
             return;
         }
-        if (m_skinEditMode || m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen()) {
+        if (m_hudEditMode) {
+            HandleHudEditTouchMove(-99, px, py);
+            return;
+        }
+        if (m_skinEditMode || m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_achievementsModalOpen || m_folderPickerOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen() || IsStartPortMenuActive()) {
             UpdateUiPointerMove(-99, px, py);
         } else if (IsTitleOptionsMenuActive()) {
             float bx, by, bw, bh;
@@ -767,9 +828,11 @@ public:
             m_gamepadMapScrollY = std::clamp(m_gamepadMapScrollY - wheelY * step, 0.0f, m_gamepadMapMaxScrollY);
         } else if (m_keyboardMappingOpen) {
             m_keyboardMapScrollY = std::clamp(m_keyboardMapScrollY - wheelY * step, 0.0f, m_keyboardMapMaxScrollY);
+        } else if (m_folderPickerOpen) {
+            m_folderPickerScrollY = std::clamp(m_folderPickerScrollY - wheelY * step, 0.0f, m_folderPickerMaxScrollY);
         } else if (m_skinEditMode && m_pngPickerOpen) {
             m_pngPickerScrollY = std::clamp(m_pngPickerScrollY - wheelY * step, 0.0f, m_pngPickerMaxScrollY);
-        } else if (m_menuOpen) {
+        } else if (m_menuOpen || m_achievementsModalOpen) {
             m_menuScrollY = std::clamp(m_menuScrollY - wheelY * step, 0.0f, m_menuMaxScrollY);
         }
     }
@@ -842,7 +905,7 @@ public:
     void UpdateSample(uint16_t* buttons, int16_t* leftX, int16_t* leftY,
                       int16_t* rightX, int16_t* rightY,
                       uint8_t* triggerL, uint8_t* triggerR) {
-        if (!m_enabled || m_menuOpen || m_editMode || m_skinEditMode || m_gamepadMappingOpen || m_keyboardMappingOpen || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen()) return;
+        if (!m_enabled || m_menuOpen || m_editMode || m_hudEditMode || m_skinEditMode || m_gamepadMappingOpen || m_keyboardMappingOpen || m_achievementsModalOpen || m_folderPickerOpen || m_nativeDialogWaiting || m_ipEditModalOpen || m_langSubmenuOpen || LayeredArmor::IsMenuOpen() || IsStartPortMenuBlocking()) return;
 
         uint32_t latched = m_latchedMask.exchange(0, std::memory_order_relaxed);
         *buttons |= uint16_t(latched);
@@ -1275,49 +1338,52 @@ public:
         m_activeClipW = float(m_width);
         m_activeClipH = float(m_height);
 
+        PollPendingNativeFolderDialog();
+
         if (m_editMode) {
             RenderEditMode();
+        } else if (m_hudEditMode) {
+            RenderWildsHud();
+            RenderTargetCameraBadges();
+            RenderHudEditMode();
         } else if (m_skinEditMode) {
             RenderSkinEditMode();
+        } else if (m_folderPickerOpen) {
+            RenderFolderPickerModal();
         } else if (m_gamepadMappingOpen) {
             RenderGamepadMappingModal();
         } else if (m_keyboardMappingOpen) {
             RenderKeyboardMappingModal();
+        } else if (m_achievementsModalOpen) {
+            RenderAchievementsModal();
         } else if (m_menuOpen) {
             RenderSettingsMenu();
             if (m_ipEditModalOpen) {
                 RenderIpEditModal();
             }
         } else if (AndroidKeyboard_IsImeShowing()) {
+            RenderWildsHud();
             RenderFpsHud();
             RenderTargetCameraBadges();
         } else {
+            RenderWildsHud();
             RenderDamageNumbers();
+            RenderBowgunReticle();
 
             if (m_touchVisible) {
                 RenderGameplayOverlay();
             } else {
-                // Controls hidden: render subtle floating gear icon to allow reopening settings
-                float gAlpha = GearAlpha();
-                if (gAlpha > 0.001f) {
-                    const CustomSkinTex* gearSkin = GetSkinTex("GEAR");
-                    if (gearSkin && gearSkin->tex) {
-                        DrawCustomSkin(*gearSkin, false, m_gearPos.x, m_gearPos.y, m_gearRadius, 0.55f * gAlpha);
-                    } else {
-                        DrawAADisc(m_gearPos.x, m_gearPos.y, m_gearRadius,
-                                   { 0.08f, 0.40f, 0.48f, 0.35f * gAlpha }, { 0.25f, 0.90f, 0.95f, 0.55f * gAlpha }, 0.10f);
-                        DrawButtonLabel(m_gearPos.x, m_gearPos.y, "⚙", m_gearRadius * 1.05f, { 1.0f, 1.0f, 1.0f, 0.65f * gAlpha });
-                    }
-                }
-
+                // Floating gear icon hidden — port options are accessed in-game via Select (-) -> "Opcs."
                 RenderFpsHud();
                 RenderTargetCameraBadges();
             }
         }
 
         RenderTitleLanguageOption();
+        RenderStartPortMenu();
         RenderLayeredArmorModal();
         RenderAchievementToast();
+        RenderSaveStatusToast();
 
         FlushVerts();
 
@@ -1923,6 +1989,718 @@ private:
         DrawRectSolid(cx + r * 0.18f - notchW * 0.5f, notchY, notchW, notchH, darkCol);
     }
 
+    void AddPlainTri(float x0, float y0, Color c0,
+                     float x1, float y1, Color c1,
+                     float x2, float y2, Color c2) {
+        m_verts.push_back({ x0, y0, 0, 0, c0.r, c0.g, c0.b, c0.a, 0, 0, 0, 0, 4.0f, 0, 0, 0 });
+        m_verts.push_back({ x1, y1, 0, 0, c1.r, c1.g, c1.b, c1.a, 0, 0, 0, 0, 4.0f, 0, 0, 0 });
+        m_verts.push_back({ x2, y2, 0, 0, c2.r, c2.g, c2.b, c2.a, 0, 0, 0, 0, 4.0f, 0, 0, 0 });
+    }
+
+    void DrawQuadGradV(float x, float y, float w, float h, Color top, Color bot) {
+        if (w <= 0.0f || h <= 0.0f) return;
+        AddPlainTri(x,     y,     top, x + w, y,     top, x,     y + h, bot);
+        AddPlainTri(x + w, y,     top, x + w, y + h, bot, x,     y + h, bot);
+    }
+
+    void DrawQuadGradH(float x, float y, float w, float h, Color left, Color right) {
+        if (w <= 0.0f || h <= 0.0f) return;
+        AddPlainTri(x,     y,     left,  x + w, y,     right, x,     y + h, left);
+        AddPlainTri(x + w, y,     right, x + w, y + h, right, x,     y + h, left);
+    }
+
+    void DrawBeveledQuad(float x0, float y0, float x1, float y1,
+                         float x2, float y2, float x3, float y3,
+                         Color cTop, Color cBot) {
+        AddPlainTri(x0, y0, cTop, x1, y1, cTop, x3, y3, cBot);
+        AddPlainTri(x1, y1, cTop, x2, y2, cBot, x3, y3, cBot);
+    }
+
+    void DrawSegment(float x0, float y0, float x1, float y1, float halfThick, Color c0, Color c1) {
+        const float dx = x1 - x0;
+        const float dy = y1 - y0;
+        const float len = std::sqrt(dx * dx + dy * dy);
+        if (len < 1e-4f) return;
+        const float nx = (-dy / len) * halfThick;
+        const float ny = ( dx / len) * halfThick;
+        AddPlainTri(x0 + nx, y0 + ny, c0, x1 + nx, y1 + ny, c1, x0 - nx, y0 - ny, c0);
+        AddPlainTri(x1 + nx, y1 + ny, c1, x1 - nx, y1 - ny, c1, x0 - nx, y0 - ny, c0);
+    }
+
+    void DrawDiamondClasp(float cx, float cy, float rx, float ry, Color fill, Color outline) {
+        // Outer metallic outline diamond
+        const float orx = rx + 1.1f;
+        const float ory = ry + 1.1f;
+        AddPlainTri(cx, cy - ory, outline, cx + orx, cy, outline, cx, cy + ory, outline);
+        AddPlainTri(cx, cy - ory, outline, cx, cy + ory, outline, cx - orx, cy, outline);
+        // Inner jewel/clasp fill
+        AddPlainTri(cx, cy - ry, fill, cx + rx, cy, fill, cx, cy + ry, fill);
+        AddPlainTri(cx, cy - ry, fill, cx, cy + ry, fill, cx - rx, cy, fill);
+    }
+
+    // Authentic Monster Hunter Wilds electrocardiogram (P-Q-R-S-T) waveform sample in [-1, 1.35]
+    static float SampleWildsEcg(float u, float energy) {
+        // u in [0, 1) is one cardiac cycle
+        u = u - std::floor(u);
+        auto gauss = [](float x, float mu, float sigma) -> float {
+            const float d = (x - mu) / sigma;
+            return std::exp(-0.5f * d * d);
+        };
+        const float pWave =  0.18f * gauss(u, 0.14f, 0.032f);
+        const float qDip  = -0.26f * gauss(u, 0.255f, 0.011f);
+        const float rPeak =  (0.95f + 0.35f * energy) * gauss(u, 0.285f, 0.0115f);
+        const float sDip  = -(0.46f + 0.18f * energy) * gauss(u, 0.318f, 0.013f);
+        const float tWave =  0.28f * gauss(u, 0.50f, 0.048f);
+        const float micro =  0.03f * std::sin(u * 6.2831853f * 3.0f);
+        return pWave + qDip + rPeak + sDip + tWave + micro;
+    }
+
+    void RenderWildsHud() {
+        const auto s = WildsHud::GetSnapshot();
+        if (!s.visible) return;
+
+        // Resolve exact active game viewport in overlay coordinates (HiDPI-safe)
+        float vpX = 0.0f, vpY = 0.0f, vpW = float(m_width), vpH = float(m_height);
+        if (m_presentW > 0 && m_presentH > 0) {
+            const float scaleX = (m_presentDrawableW > 0) ? (float(m_width) / float(m_presentDrawableW)) : 1.0f;
+            const float scaleY = (m_presentDrawableH > 0) ? (float(m_height) / float(m_presentDrawableH)) : 1.0f;
+            vpX = float(m_presentX) * scaleX;
+            vpY = float(m_presentY) * scaleY;
+            vpW = float(m_presentW) * scaleX;
+            vpH = float(m_presentH) * scaleY;
+        }
+        if (vpW < 64.0f || vpH < 64.0f) return;
+
+        // Resolution-independent HUD units + exact MH3 ScreenOrtho scale (4:3, 16:9, Native ultrawide)
+        const auto hsT = HudLayout::GetTransform(HudLayout::HealthStamina);
+        const float hsScale = hsT.scale;
+        const float unitX = vpW / std::max(320.0f, s.screenW);
+        const float unitY = vpH / std::max(240.0f, s.screenH);
+        const float H = (vpH / 720.0f) * hsScale;
+        const float time = float(s.timeSec);
+
+        // Anchor directly to MH3's live gauge left-edge (2974+2975) & health Y (2969),
+        // normalized against ScreenWidth/ScreenHeight so 4:3, 16:9, and Native ultrawide
+        // all sit cleanly right beside MH3's native Quest Clock with zero overlap or gap!
+        float hpNx = s.hpNormX;
+        float hpNy = s.hpNormY;
+        HudLayout::ApplyToNormalizedPoint(HudLayout::HealthStamina, hpNx, hpNy);
+
+        const float baseX = vpX + hpNx * vpW;
+        const float hpY   = vpY + hpNy * vpH;
+
+        const float maxBarW = std::clamp(228.0f * unitX * hsScale, 110.0f * H, vpW * 0.42f * hsScale);
+        const float hpH     = 16.0f * H;
+        const float stamH   = 11.0f * H;
+        const float barGap  = 5.5f * H;
+        const float stamY   = hpY + hpH + barGap;
+
+        const float hpFrac = (s.maxHp > 0) ? std::clamp(float(s.hp) / float(s.maxHp), 0.0f, 1.0f) : 1.0f;
+        const float hpMaxScale = std::clamp(float(s.maxHp) / 150.0f, 0.45f, 1.15f);
+        const float hpBarW = maxBarW * hpMaxScale;
+        const bool  hpDanger = (hpFrac < 0.32f);
+        const bool  hpWarn   = (!hpDanger && hpFrac < 0.48f);
+        const float dangerPulse = 0.5f + 0.5f * std::sin(time * (hpDanger ? 7.8f : 4.2f));
+        const float combatPulse = 0.5f + 0.5f * std::sin(time * 3.2f);
+
+        auto lerpCol = [](Color a, Color b, float t) -> Color {
+            t = std::clamp(t, 0.0f, 1.0f);
+            return { a.r + (b.r - a.r) * t,
+                     a.g + (b.g - a.g) * t,
+                     a.b + (b.b - a.b) * t,
+                     a.a + (b.a - a.a) * t };
+        };
+
+        // =========================================================================
+        // 1. MONSTER HUNTER WILDS HEALTH BAR (Dynamic Width + Reactive ECG Pulse)
+        // =========================================================================
+        {
+            const float pad = 1.6f * H;
+            const float rad = 3.5f * H;
+
+            // Ambient reactive aura (subtle gold in combat, pulsing crimson in danger/hit, violet when poisoned)
+            if (hpDanger || s.hitFlash > 0.04f) {
+                const float gA = std::clamp((hpDanger ? (0.20f + 0.24f * dangerPulse) : 0.0f) + s.hitFlash * 0.38f, 0.0f, 0.55f);
+                DrawRoundedRect(baseX - 4.5f * H, hpY - 4.0f * H, hpBarW + 9.0f * H, hpH + 8.0f * H,
+                                rad + 3.0f * H, { 0.95f, 0.14f, 0.14f, gA }, { 1.0f, 0.25f, 0.20f, gA * 0.7f });
+            } else if (s.poisoned) {
+                const float gA = 0.16f + 0.12f * combatPulse;
+                DrawRoundedRect(baseX - 3.5f * H, hpY - 3.0f * H, hpBarW + 7.0f * H, hpH + 6.0f * H,
+                                rad + 2.5f * H, { 0.65f, 0.18f, 0.92f, gA }, { 0.78f, 0.35f, 1.0f, gA * 0.7f });
+            } else if (s.inCombat) {
+                const float gA = 0.09f + 0.06f * combatPulse;
+                DrawRoundedRect(baseX - 3.0f * H, hpY - 2.5f * H, hpBarW + 6.0f * H, hpH + 5.0f * H,
+                                rad + 2.0f * H, { 0.95f, 0.72f, 0.24f, gA }, { 0.98f, 0.80f, 0.35f, gA * 0.5f });
+            }
+
+            // Soft drop shadow + translucent obsidian glass housing with brushed antique-gold frame
+            DrawRoundedRect(baseX - 1.5f * H, hpY + 1.8f * H, hpBarW + 3.0f * H, hpH + 2.0f * H,
+                            rad + 1.0f * H, { 0.0f, 0.0f, 0.0f, 0.48f }, { 0.0f, 0.0f, 0.0f, 0.0f });
+            Color hpBorder = { 0.82f, 0.76f, 0.60f, 0.78f };
+            if (hpDanger || s.hitFlash > 0.15f) {
+                hpBorder = lerpCol(hpBorder, { 1.0f, 0.32f, 0.28f, 0.96f }, std::max(dangerPulse * (hpDanger ? 0.9f : 0.0f), s.hitFlash));
+            } else if (s.inCombat) {
+                hpBorder = lerpCol(hpBorder, { 0.98f, 0.84f, 0.45f, 0.88f }, 0.35f + 0.25f * combatPulse);
+            }
+            DrawRoundedRect(baseX, hpY, hpBarW, hpH, rad, { 0.055f, 0.075f, 0.095f, 0.82f }, hpBorder);
+
+            const float inX = baseX + pad;
+            const float inY = hpY + pad;
+            const float inW = std::max(1.0f, hpBarW - pad * 2.0f);
+            const float inH = std::max(1.0f, hpH - pad * 2.0f);
+
+            // Dark recessed interior gradient
+            DrawQuadGradV(inX, inY, inW, inH,
+                          { 0.035f, 0.055f, 0.070f, 0.90f },
+                          { 0.080f, 0.105f, 0.125f, 0.86f });
+
+            const float curHpW   = inW * hpFrac;
+            const float redFrac  = (s.maxHp > 0) ? std::clamp(float(s.hp + s.redHp) / float(s.maxHp), hpFrac, 1.0f) : hpFrac;
+            const float redEndW  = inW * redFrac;
+            const float trailFrac = (s.maxHp > 0) ? std::clamp(s.hpTrail / float(s.maxHp), hpFrac, 1.0f) : hpFrac;
+            const float trailW   = inW * trailFrac;
+
+            // Recoverable Red Health bar (glowing crimson-vermilion with subtle recovery pulse)
+            if (redEndW > curHpW + 0.5f) {
+                const float rPulse = 0.88f + 0.12f * std::sin(time * 5.0f);
+                DrawQuadGradV(inX + curHpW, inY, redEndW - curHpW, inH,
+                              { 0.96f * rPulse, 0.30f * rPulse, 0.22f * rPulse, 0.92f },
+                              { 0.64f * rPulse, 0.10f * rPulse, 0.10f * rPulse, 0.94f });
+            }
+
+            // Damage-drain trailing ghost bar (bright coral-white ease-out)
+            if (trailW > curHpW + 0.5f) {
+                DrawQuadGradV(inX + curHpW, inY, trailW - curHpW, inH,
+                              { 1.00f, 0.90f, 0.84f, 0.86f },
+                              { 0.98f, 0.58f, 0.48f, 0.82f });
+            }
+
+            // Main Health Fill (MH Wilds emerald-jade -> warm amber -> urgent crimson, or toxic violet if poisoned)
+            if (curHpW > 0.5f) {
+                Color topCol, midCol, botCol;
+                if (s.poisoned) {
+                    topCol = { 0.84f, 0.50f, 1.00f, 0.96f };
+                    midCol = { 0.66f, 0.26f, 0.92f, 0.96f };
+                    botCol = { 0.40f, 0.12f, 0.64f, 0.96f };
+                } else if (hpDanger) {
+                    const float p = 0.86f + 0.14f * dangerPulse;
+                    topCol = { 1.00f * p, 0.42f * p, 0.38f * p, 0.97f };
+                    midCol = { 0.92f * p, 0.18f * p, 0.20f * p, 0.97f };
+                    botCol = { 0.58f * p, 0.08f * p, 0.10f * p, 0.97f };
+                } else if (hpWarn) {
+                    const float t = std::clamp((0.48f - hpFrac) / 0.16f, 0.0f, 1.0f);
+                    topCol = lerpCol({ 0.42f, 0.96f, 0.64f, 0.96f }, { 0.98f, 0.84f, 0.32f, 0.96f }, t);
+                    midCol = lerpCol({ 0.16f, 0.78f, 0.42f, 0.96f }, { 0.88f, 0.60f, 0.14f, 0.96f }, t);
+                    botCol = lerpCol({ 0.08f, 0.50f, 0.26f, 0.96f }, { 0.58f, 0.34f, 0.06f, 0.96f }, t);
+                } else {
+                    topCol = { 0.44f, 0.97f, 0.66f, 0.96f };
+                    midCol = { 0.16f, 0.79f, 0.43f, 0.96f };
+                    botCol = { 0.08f, 0.50f, 0.27f, 0.96f };
+                }
+                if (s.healFlash > 0.01f) {
+                    const Color hGlow = { 0.86f, 1.00f, 0.92f, 0.98f };
+                    topCol = lerpCol(topCol, hGlow, s.healFlash * 0.65f);
+                    midCol = lerpCol(midCol, hGlow, s.healFlash * 0.45f);
+                }
+
+                // Two-band vertical bevel for glassy Wilds depth
+                const float splitH = inH * 0.42f;
+                DrawQuadGradV(inX, inY,          curHpW, splitH,       topCol, midCol);
+                DrawQuadGradV(inX, inY + splitH, curHpW, inH - splitH, midCol, botCol);
+                // Crisp top specular highlight line
+                DrawRectSolid(inX, inY, curHpW, std::max(1.2f, 1.6f * H), { 0.92f, 1.00f, 0.95f, 0.34f });
+                // Luminous leading edge tip right at current HP
+                if (hpFrac < 0.995f && curHpW > 3.0f) {
+                    DrawQuadGradH(inX + curHpW - 4.0f * H, inY, 4.0f * H, inH,
+                                  { 1.0f, 1.0f, 1.0f, 0.0f }, { 0.95f, 1.0f, 0.97f, 0.58f });
+                }
+            }
+
+            // --- SIGNATURE MH WILDS ANIMATED ECG / HEARTBEAT PULSE WAVE ---
+            SetScissorClip(inX, inY, inW, inH);
+            {
+                const float ecgEnergy = hpDanger ? 1.0f : (s.inCombat ? 0.65f : 0.18f);
+                const int segs = 68;
+                const float midY = inY + inH * 0.54f;
+                const float amp  = inH * (hpDanger ? 0.42f : (s.inCombat ? 0.36f : 0.25f));
+                // Number of heartbeats visible along the bar width
+                const float cyclesAcross = (hpDanger ? 2.35f : (s.inCombat ? 1.90f : 1.50f)) * hpMaxScale;
+                // Scroll smoothly left-to-right (u increases with x - phase)
+                const float headFrac = float(std::fmod(s.ecgPhase * 0.55, 1.0));
+
+                Color waveCore = { 0.88f, 1.00f, 0.94f, 0.92f };
+                Color waveGlow = { 0.38f, 1.00f, 0.68f, 0.34f };
+                if (s.poisoned) {
+                    waveCore = { 0.98f, 0.82f, 1.00f, 0.94f };
+                    waveGlow = { 0.80f, 0.32f, 1.00f, 0.42f };
+                } else if (hpDanger || s.hitFlash > 0.20f) {
+                    waveCore = { 1.00f, 0.92f, 0.90f, 0.96f };
+                    waveGlow = { 1.00f, 0.18f, 0.18f, 0.52f };
+                } else if (s.inCombat) {
+                    waveCore = { 0.98f, 1.00f, 0.86f, 0.94f };
+                    waveGlow = { 0.98f, 0.78f, 0.28f, 0.36f };
+                }
+
+                float prevX = inX;
+                float prevY = midY;
+                float prevA = 0.0f;
+                for (int i = 0; i <= segs; ++i) {
+                    const float t = float(i) / float(segs);
+                    const float px = inX + t * inW;
+                    const float u = t * cyclesAcross - float(s.ecgPhase);
+                    const float val = SampleWildsEcg(u, ecgEnergy);
+                    const float py = midY - val * amp;
+
+                    // Traveling spotlight brightness + slightly softer opacity past current HP
+                    float distHead = headFrac - t;
+                    if (distHead < 0.0f) distHead += 1.0f;
+                    const float trailBoost = (distHead < 0.28f) ? (1.0f - distHead / 0.28f) : 0.0f;
+                    const float insideHp = (px <= inX + curHpW + 2.0f) ? 1.0f : 0.42f;
+                    const float alphaMul = insideHp * (0.58f + 0.42f * trailBoost);
+
+                    if (i > 0) {
+                        Color g0 = waveGlow; g0.a *= prevA;
+                        Color g1 = waveGlow; g1.a *= alphaMul;
+                        DrawSegment(prevX, prevY, px, py, std::max(1.8f, 2.2f * H), g0, g1);
+
+                        Color c0 = waveCore; c0.a *= prevA;
+                        Color c1 = waveCore; c1.a *= alphaMul;
+                        DrawSegment(prevX, prevY, px, py, std::max(0.85f, 0.95f * H), c0, c1);
+                    }
+                    prevX = px;
+                    prevY = py;
+                    prevA = alphaMul;
+                }
+            }
+            ClearScissorClip();
+
+            // Subtle 100-HP milestone notch when buffed above 100 HP
+            if (s.maxHp > 105) {
+                const float markX = inX + inW * (100.0f / float(s.maxHp));
+                DrawRectSolid(markX - 0.6f * H, inY, 1.2f * H, inH, { 1.0f, 0.96f, 0.82f, 0.30f });
+            }
+
+            // Forged-gold MH Wilds diamond end-clasps on left and right of Health bar
+            const Color claspFill = hpDanger ? Color{ 1.0f, 0.45f, 0.36f, 0.95f } : Color{ 0.92f, 0.84f, 0.62f, 0.95f };
+            const Color claspEdge = { 0.10f, 0.12f, 0.14f, 0.92f };
+            DrawDiamondClasp(baseX + 0.5f * H, hpY + hpH * 0.5f, 3.6f * H, 5.2f * H, claspFill, claspEdge);
+            DrawDiamondClasp(baseX + hpBarW - 0.5f * H, hpY + hpH * 0.5f, 3.0f * H, 4.4f * H, claspFill, claspEdge);
+        }
+
+        // =========================================================================
+        // 2. MONSTER HUNTER WILDS STAMINA BAR (Amber-Gold + Hunger Cap + Dash Juice)
+        // =========================================================================
+        {
+            const float pad = 1.4f * H;
+            const float rad = 3.0f * H;
+            const float stamCapFrac = std::clamp(float(s.maxStamina) / 900.0f, 0.15f, 1.0f);
+            const float stamCurFrac = std::clamp(float(s.stamina) / 900.0f, 0.0f, stamCapFrac);
+            const float stamTrailFrac = std::clamp(s.staminaTrail / 900.0f, stamCurFrac, stamCapFrac);
+            const float stamRelFrac = (s.maxStamina > 0) ? (float(s.stamina) / float(s.maxStamina)) : 1.0f;
+            const bool  stamLow = (!s.dashJuiceActive && stamRelFrac < 0.25f);
+            const float lowPulse = 0.5f + 0.5f * std::sin(time * 8.5f);
+
+            // Subtle outer glow when low stamina or Dash Juice active
+            if (s.dashJuiceActive) {
+                const float gA = 0.18f + 0.12f * std::sin(time * 4.5f);
+                DrawRoundedRect(baseX - 3.0f * H, stamY - 2.5f * H, maxBarW + 6.0f * H, stamH + 5.0f * H,
+                                rad + 2.0f * H, { 0.18f, 0.85f, 1.00f, gA }, { 0.45f, 0.95f, 1.00f, gA * 0.8f });
+            } else if (stamLow) {
+                const float gA = 0.15f + 0.18f * lowPulse;
+                DrawRoundedRect(baseX - 3.0f * H, stamY - 2.5f * H, maxBarW + 6.0f * H, stamH + 5.0f * H,
+                                rad + 2.0f * H, { 0.96f, 0.28f, 0.14f, gA }, { 1.00f, 0.42f, 0.20f, gA * 0.7f });
+            }
+
+            // Drop shadow + sleek dark capsule frame
+            DrawRoundedRect(baseX - 1.2f * H, stamY + 1.5f * H, maxBarW + 2.4f * H, stamH + 1.6f * H,
+                            rad + 0.8f * H, { 0.0f, 0.0f, 0.0f, 0.44f }, { 0.0f, 0.0f, 0.0f, 0.0f });
+            Color stamBorder = s.dashJuiceActive
+                ? Color{ 0.55f, 0.96f, 1.00f, 0.90f }
+                : (stamLow ? lerpCol({ 0.80f, 0.72f, 0.54f, 0.75f }, { 1.00f, 0.40f, 0.24f, 0.95f }, lowPulse)
+                           : Color{ 0.78f, 0.72f, 0.55f, 0.68f });
+            DrawRoundedRect(baseX, stamY, maxBarW, stamH, rad, { 0.055f, 0.070f, 0.088f, 0.80f }, stamBorder);
+
+            const float inX = baseX + pad;
+            const float inY = stamY + pad;
+            const float inW = std::max(1.0f, maxBarW - pad * 2.0f);
+            const float inH = std::max(1.0f, stamH - pad * 2.0f);
+
+            const float capW   = inW * stamCapFrac;
+            const float curW   = inW * stamCurFrac;
+            const float trailW = inW * stamTrailFrac;
+
+            // Active background track (up to current maxStamina)
+            DrawQuadGradV(inX, inY, capW, inH,
+                          { 0.045f, 0.055f, 0.068f, 0.90f },
+                          { 0.090f, 0.100f, 0.115f, 0.86f });
+
+            // Hunger-depleted locked portion beyond maxStamina (dimmed slate with subtle diagonal/vertical hatch ticks)
+            if (inW - capW > 1.5f) {
+                const float lockX = inX + capW;
+                const float lockW = inW - capW;
+                DrawQuadGradV(lockX, inY, lockW, inH,
+                              { 0.15f, 0.16f, 0.19f, 0.58f },
+                              { 0.10f, 0.11f, 0.13f, 0.64f });
+                // Subtle diagonal hatch lines inside locked stamina zone
+                const float step = 7.0f * H;
+                SetScissorClip(lockX, inY, lockW, inH);
+                for (float hx = lockX - inH; hx < lockX + lockW + inH; hx += step) {
+                    DrawSegment(hx, inY + inH, hx + inH * 0.75f, inY, 0.7f * H,
+                                { 0.03f, 0.04f, 0.05f, 0.45f }, { 0.03f, 0.04f, 0.05f, 0.45f });
+                }
+                ClearScissorClip();
+            }
+
+            // Smooth stamina drain ghost trail
+            if (trailW > curW + 0.5f) {
+                DrawQuadGradV(inX + curW, inY, trailW - curW, inH,
+                              { 1.00f, 0.95f, 0.76f, 0.80f },
+                              { 0.96f, 0.74f, 0.30f, 0.76f });
+            }
+
+            // Active Stamina Fill
+            if (curW > 0.5f) {
+                Color sTop, sBot;
+                if (s.dashJuiceActive) {
+                    const float sh = 0.5f + 0.5f * std::sin(time * 5.2f);
+                    sTop = lerpCol({ 0.45f, 0.98f, 1.00f, 0.96f }, { 1.00f, 0.94f, 0.56f, 0.96f }, sh);
+                    sBot = lerpCol({ 0.12f, 0.68f, 0.88f, 0.96f }, { 0.88f, 0.68f, 0.16f, 0.96f }, sh);
+                } else if (stamLow) {
+                    const float p = 0.86f + 0.14f * lowPulse;
+                    sTop = { 1.00f * p, 0.54f * p, 0.22f * p, 0.97f };
+                    sBot = { 0.78f * p, 0.18f * p, 0.08f * p, 0.97f };
+                } else {
+                    sTop = { 1.00f, 0.89f, 0.42f, 0.96f };
+                    sBot = { 0.82f, 0.48f, 0.05f, 0.96f };
+                }
+                DrawQuadGradV(inX, inY, curW, inH, sTop, sBot);
+                DrawRectSolid(inX, inY, curW, std::max(1.0f, 1.3f * H), { 1.00f, 0.98f, 0.84f, 0.38f });
+
+                // Shimmering wave sweep when Dash Juice is active
+                if (s.dashJuiceActive) {
+                    SetScissorClip(inX, inY, curW, inH);
+                    const float sweepX = inX + float(std::fmod(time * 0.85, 1.4) - 0.2) * inW;
+                    const float swW = 46.0f * H;
+                    DrawQuadGradH(sweepX - swW, inY, swW, inH, { 1.0f, 1.0f, 1.0f, 0.0f }, { 0.85f, 1.0f, 1.0f, 0.52f });
+                    DrawQuadGradH(sweepX,       inY, swW, inH, { 0.85f, 1.0f, 1.0f, 0.52f }, { 1.0f, 1.0f, 1.0f, 0.0f });
+                    ClearScissorClip();
+                }
+            }
+
+            // Crisp metallic max-stamina boundary marker
+            if (stamCapFrac < 0.995f) {
+                DrawRectSolid(inX + capW - 1.0f * H, stamY + 0.5f * H, 2.0f * H, stamH - 1.0f * H,
+                              { 0.98f, 0.88f, 0.58f, 0.92f });
+            }
+
+            // Small forged left end-clasp
+            DrawDiamondClasp(baseX + 0.5f * H, stamY + stamH * 0.5f, 2.6f * H, 3.8f * H,
+                             { 0.92f, 0.82f, 0.54f, 0.92f }, { 0.10f, 0.12f, 0.14f, 0.90f });
+        }
+
+        // =========================================================================
+        // 3. MONSTER HUNTER WILDS WEAPON SHARPNESS BLADE (Melee Weapons Only)
+        // =========================================================================
+        float nextBelowY = stamY + stamH + 7.5f * H;
+        if (!s.isBowgun) {
+            const float sharpY = stamY + stamH + 7.5f * H;
+            const float sharpX = baseX;
+            const float bladeH = 14.5f * H;
+            const float hiltW  = 19.5f * H;
+            const float bladeW = 88.0f * H;
+            const float bladeX = sharpX + hiltW;
+            const float midY   = sharpY + bladeH * 0.5f;
+
+            // MH Wilds sharpness tier palette: { topHighlight, coreFill, bottomShade, glowColor }
+            struct SharpPalette { Color hi; Color core; Color lo; Color glow; };
+            static constexpr SharpPalette kPalettes[7] = {
+                // 0: Red
+                { { 1.00f, 0.42f, 0.36f, 0.98f }, { 0.90f, 0.14f, 0.14f, 0.98f }, { 0.52f, 0.05f, 0.06f, 0.98f }, { 1.00f, 0.18f, 0.14f, 0.55f } },
+                // 1: Orange
+                { { 1.00f, 0.72f, 0.36f, 0.98f }, { 0.98f, 0.46f, 0.08f, 0.98f }, { 0.62f, 0.22f, 0.02f, 0.98f }, { 1.00f, 0.52f, 0.10f, 0.44f } },
+                // 2: Yellow
+                { { 1.00f, 0.97f, 0.56f, 0.98f }, { 0.98f, 0.80f, 0.12f, 0.98f }, { 0.64f, 0.46f, 0.04f, 0.98f }, { 1.00f, 0.84f, 0.18f, 0.34f } },
+                // 3: Green
+                { { 0.64f, 1.00f, 0.62f, 0.98f }, { 0.22f, 0.86f, 0.30f, 0.98f }, { 0.08f, 0.48f, 0.14f, 0.98f }, { 0.28f, 0.92f, 0.38f, 0.32f } },
+                // 4: Blue
+                { { 0.58f, 0.88f, 1.00f, 0.98f }, { 0.18f, 0.60f, 1.00f, 0.98f }, { 0.06f, 0.28f, 0.68f, 0.98f }, { 0.24f, 0.68f, 1.00f, 0.38f } },
+                // 5: White
+                { { 1.00f, 1.00f, 1.00f, 0.98f }, { 0.92f, 0.95f, 1.00f, 0.98f }, { 0.64f, 0.72f, 0.82f, 0.98f }, { 0.88f, 0.94f, 1.00f, 0.44f } },
+                // 6: Purple
+                { { 0.94f, 0.70f, 1.00f, 0.98f }, { 0.74f, 0.30f, 0.98f, 0.98f }, { 0.42f, 0.10f, 0.66f, 0.98f }, { 0.82f, 0.38f, 1.00f, 0.54f } },
+            };
+
+            const int tier = std::clamp(s.sharpnessTier, 0, 6);
+            const auto& pal = kPalettes[tier];
+            const float fill = std::clamp(s.sharpnessFill, 0.0f, 1.0f);
+            const bool lowSharpWarn = (tier == 0) || (tier == 1 && fill < 0.45f) || (s.tierDropFlash > 0.05f);
+            const float warnPulse = 0.5f + 0.5f * std::sin(time * 7.5f);
+
+            // Stylized MH Wilds curved hunting-blade silhouette (6 control vertices, upper cutting edge -> sharp tip -> straighter spine)
+            const float bx0 = bladeX;
+            const float bx1 = bladeX + bladeW * 0.58f;
+            const float bx2 = bladeX + bladeW * 0.82f;
+            const float bxTip = bladeX + bladeW;
+            const float byTop  = sharpY + 1.0f * H;
+            const float byMid  = midY;
+            const float byBot  = sharpY + bladeH - 1.5f * H;
+            const float byTip  = sharpY + 1.8f * H; // Graceful upward-sweeping Wilds blade tip
+
+            auto drawBladeBody = [&](Color cTop, Color cMid, Color cBot) {
+                // Upper bevel strip (cutting edge)
+                DrawBeveledQuad(bx0, byTop, bx1, byTop, bx1, byMid, bx0, byMid, cTop, cMid);
+                DrawBeveledQuad(bx1, byTop, bx2, byTop + 0.4f * H, bx2, byMid - 0.5f * H, bx1, byMid, cTop, cMid);
+                // Tip upper triangle
+                AddPlainTri(bx2, byTop + 0.4f * H, cTop, bxTip, byTip, cTop, bx2, byMid - 0.5f * H, cMid);
+                // Lower bevel strip (spine / fuller)
+                DrawBeveledQuad(bx0, byMid, bx1, byMid, bx1, byBot, bx0, byBot, cMid, cBot);
+                DrawBeveledQuad(bx1, byMid, bx2, byMid - 0.5f * H, bx2, byBot - 1.8f * H, bx1, byBot, cMid, cBot);
+                // Tip lower swept edge
+                AddPlainTri(bx2, byMid - 0.5f * H, cMid, bxTip, byTip, cTop, bx2, byBot - 1.8f * H, cBot);
+            };
+
+            // Subtle ambient glow behind the blade for high sharpness (White/Purple/Buff) or low-sharpness alert
+            if (lowSharpWarn || tier >= 5 || s.sharpnessBuff || s.sharpenSweep > 0.02f) {
+                Color glow = pal.glow;
+                if (lowSharpWarn) {
+                    glow.a = (0.18f + 0.28f * warnPulse) + s.tierDropFlash * 0.30f;
+                } else if (s.sharpenSweep > 0.02f) {
+                    glow = { 1.0f, 0.96f, 0.80f, s.sharpenSweep * 0.48f };
+                } else {
+                    glow.a = 0.14f + 0.10f * std::sin(time * 3.6f);
+                }
+                DrawRoundedRect(bladeX - 4.0f * H, sharpY - 2.5f * H, bladeW + 8.0f * H, bladeH + 5.0f * H,
+                                6.0f * H, glow, { 0, 0, 0, 0 });
+            }
+
+            // Soft drop shadow under blade & hilt
+            DrawRoundedRect(sharpX - 1.0f * H, sharpY + 2.2f * H, hiltW + bladeW * 0.95f, bladeH - 1.0f * H,
+                            4.0f * H, { 0.0f, 0.0f, 0.0f, 0.42f }, { 0.0f, 0.0f, 0.0f, 0.0f });
+
+            // 3a. Dark forged-steel empty blade cavity
+            drawBladeBody({ 0.10f, 0.12f, 0.15f, 0.90f },
+                          { 0.06f, 0.08f, 0.10f, 0.92f },
+                          { 0.04f, 0.05f, 0.07f, 0.94f });
+
+            // 3b. Subtle next-lower-tier preview strip along the bottom edge of the blade cavity
+            if (tier > 0 && fill < 0.98f) {
+                const auto& prevPal = kPalettes[tier - 1];
+                Color previewCol = prevPal.core;
+                previewCol.a = 0.38f;
+                const float fillEdgeX = bladeX + bladeW * fill;
+                SetScissorClip(fillEdgeX, sharpY + bladeH * 0.66f, bladeW * (1.0f - fill), bladeH * 0.34f);
+                drawBladeBody(previewCol, previewCol, previewCol);
+                ClearScissorClip();
+            }
+
+            // 3c. Scissor-clipped Luminous Sharpness Fill (exact proportion within current tier!)
+            const float fillW = bladeW * fill;
+            if (fillW > 1.0f) {
+                SetScissorClip(bladeX, sharpY - 2.0f * H, fillW, bladeH + 4.0f * H);
+                drawBladeBody(pal.hi, pal.core, pal.lo);
+                // Specular spine highlight line along top cutting ridge
+                DrawSegment(bx0, byTop + 1.0f * H, bx2, byTop + 1.3f * H, 0.75f * H,
+                            { 1.0f, 1.0f, 1.0f, 0.48f }, { 1.0f, 1.0f, 1.0f, 0.35f });
+                ClearScissorClip();
+
+                // Crisp bright depletion edge marker right where the sharpness currently sits
+                if (fill > 0.03f && fill < 0.97f) {
+                    const float ex = bladeX + fillW;
+                    DrawQuadGradH(ex - 4.5f * H, byTop + 0.5f * H, 4.5f * H, byBot - byTop - 1.5f * H,
+                                  { 1.0f, 1.0f, 1.0f, 0.0f }, { 1.0f, 1.0f, 1.0f, 0.68f });
+                    DrawRectSolid(ex - 0.8f * H, byTop + 0.5f * H, 1.4f * H, byBot - byTop - 1.5f * H,
+                                  { 1.0f, 0.99f, 0.94f, 0.88f });
+                }
+            }
+
+            // 3d. Whetstone sharpening metallic glint sweep across the blade!
+            if (s.sharpenSweep > 0.01f) {
+                SetScissorClip(bladeX, sharpY, bladeW, bladeH);
+                const float progress = 1.0f - s.sharpenSweep;
+                const float sx = bladeX - 18.0f * H + progress * (bladeW + 36.0f * H);
+                const float sw = 18.0f * H;
+                const float a = std::sin(progress * 3.14159f) * 0.88f;
+                DrawBeveledQuad(sx, byTop, sx + sw, byTop, sx + sw - 8.0f * H, byBot, sx - 8.0f * H, byBot,
+                                { 1.0f, 1.0f, 0.92f, a }, { 1.0f, 0.92f, 0.65f, a * 0.7f });
+                ClearScissorClip();
+            }
+
+            // 3e. Crisp Metallic Blade Outline
+            Color rimCol = { 0.86f, 0.83f, 0.74f, 0.92f };
+            if (lowSharpWarn) {
+                rimCol = lerpCol(rimCol, { 1.00f, 0.28f, 0.18f, 0.98f }, std::max(warnPulse * 0.85f, s.tierDropFlash));
+            } else if (s.sharpnessBuff || tier == 6) {
+                rimCol = lerpCol(rimCol, { 0.96f, 0.88f, 1.00f, 0.98f }, 0.45f + 0.35f * std::sin(time * 4.2f));
+            }
+            const float rimT = std::max(0.85f, 1.0f * H);
+            DrawSegment(bx0, byTop, bx1, byTop, rimT, rimCol, rimCol);
+            DrawSegment(bx1, byTop, bx2, byTop + 0.4f * H, rimT, rimCol, rimCol);
+            DrawSegment(bx2, byTop + 0.4f * H, bxTip, byTip, rimT, rimCol, rimCol);
+            DrawSegment(bxTip, byTip, bx2, byBot - 1.8f * H, rimT, rimCol, rimCol);
+            DrawSegment(bx2, byBot - 1.8f * H, bx1, byBot, rimT, rimCol, rimCol);
+            DrawSegment(bx1, byBot, bx0, byBot, rimT, rimCol, rimCol);
+
+            // 3f. Forged Hilt, Wrapped Grip, Pommel Jewel & Angled Diamond Crossguard
+            const float gripH = 5.4f * H;
+            const float gripY = midY - gripH * 0.5f;
+            const float gripX = sharpX + 4.5f * H;
+            const float gripW = hiltW - 8.0f * H;
+            // Wrapped grip body
+            DrawRoundedRect(gripX, gripY, gripW, gripH, 1.8f * H,
+                            { 0.16f, 0.14f, 0.13f, 0.95f }, { 0.58f, 0.52f, 0.40f, 0.85f });
+            // Grip wrap ridges
+            for (int wIdx = 1; wIdx <= 2; ++wIdx) {
+                const float wx = gripX + gripW * (float(wIdx) / 3.0f);
+                DrawSegment(wx - 1.2f * H, gripY + 0.8f * H, wx + 1.2f * H, gripY + gripH - 0.8f * H,
+                            0.65f * H, { 0.78f, 0.68f, 0.48f, 0.75f }, { 0.45f, 0.38f, 0.28f, 0.75f });
+            }
+            // Pommel diamond jewel (tinted subtly to current sharpness tier!)
+            DrawDiamondClasp(sharpX + 3.8f * H, midY, 4.0f * H, 4.2f * H, pal.core, { 0.88f, 0.80f, 0.56f, 0.96f });
+            // Forged-gold angled crossguard separating hilt and blade
+            const float guardX = bladeX - 1.2f * H;
+            DrawDiamondClasp(guardX, midY, 3.6f * H, bladeH * 0.62f,
+                             { 0.90f, 0.80f, 0.52f, 0.98f }, { 0.12f, 0.12f, 0.14f, 0.95f });
+
+            nextBelowY = sharpY + bladeH + 7.5f * H;
+        }
+
+        // =========================================================================
+        // 4. MONSTER HUNTER WILDS VERTICAL OXYGEN GAUGE (Original MH3 Left Position)
+        // =========================================================================
+        if (s.maxOxygen > 0) {
+            const auto oxyT = HudLayout::GetTransform(HudLayout::Oxygen);
+            const float oxyScale = oxyT.scale;
+            const float Ho = (vpH / 720.0f) * oxyScale;
+
+            float oxyNx = s.oxyNormX;
+            float oxyNy = s.oxyNormY;
+            HudLayout::ApplyToNormalizedPoint(HudLayout::Oxygen, oxyNx, oxyNy);
+
+            const float oxyX = vpX + oxyNx * vpW;
+            const float oxyY = vpY + oxyNy * vpH;
+            const float oxyW = std::max(9.0f * Ho, 10.5f * unitX * oxyScale);
+            // Match vanilla MH3 vertical oxygen length: maxOxygen * (180 / 150) logical Y units
+            const float oxyH = std::clamp(float(s.maxOxygen), 50.0f, 150.0f) * (180.0f / 150.0f) * unitY * oxyScale;
+            const float pad  = 1.4f * Ho;
+            const float rad  = 3.0f * Ho;
+            const float oxyFrac = std::clamp(float(s.oxygen) / float(s.maxOxygen), 0.0f, 1.0f);
+            const bool  oxyLow  = s.underwater && (oxyFrac <= 0.25f);
+            const float oxyPulse = 0.5f + 0.5f * std::sin(time * 8.0f);
+            const float alphaMul = s.underwater ? 1.0f : 0.84f;
+
+            // Danger crimson aura when low oxygen underwater
+            if (oxyLow) {
+                const float gA = 0.20f + 0.24f * oxyPulse;
+                DrawRoundedRect(oxyX - 3.5f * Ho, oxyY - 3.5f * Ho, oxyW + 7.0f * Ho, oxyH + 7.0f * Ho,
+                                rad + 2.5f * Ho, { 0.95f, 0.20f, 0.20f, gA }, { 1.0f, 0.38f, 0.36f, gA * 0.75f });
+            } else if (s.underwater) {
+                const float gA = 0.10f + 0.06f * std::sin(time * 3.4f);
+                DrawRoundedRect(oxyX - 2.5f * Ho, oxyY - 2.5f * Ho, oxyW + 5.0f * Ho, oxyH + 5.0f * Ho,
+                                rad + 2.0f * Ho, { 0.18f, 0.76f, 0.96f, gA }, { 0.45f, 0.92f, 1.00f, gA * 0.65f });
+            }
+
+            // Soft shadow + obsidian glass housing with antique-gold/aqua rim
+            DrawRoundedRect(oxyX - 1.2f * Ho, oxyY + 1.5f * Ho, oxyW + 2.4f * Ho, oxyH + 2.0f * Ho,
+                            rad + 0.8f * Ho, { 0.0f, 0.0f, 0.0f, 0.46f * alphaMul }, { 0.0f, 0.0f, 0.0f, 0.0f });
+            Color oxyBorder = oxyLow
+                ? lerpCol({ 0.50f, 0.88f, 1.00f, 0.84f }, { 1.00f, 0.30f, 0.26f, 0.98f }, oxyPulse)
+                : Color{ 0.72f, 0.84f, 0.88f, 0.80f * alphaMul };
+            DrawRoundedRect(oxyX, oxyY, oxyW, oxyH, rad, { 0.035f, 0.075f, 0.110f, 0.84f * alphaMul }, oxyBorder);
+
+            const float inX = oxyX + pad;
+            const float inY = oxyY + pad;
+            const float inW = std::max(1.0f, oxyW - pad * 2.0f);
+            const float inH = std::max(1.0f, oxyH - pad * 2.0f);
+
+            // Recessed dark interior
+            DrawQuadGradH(inX, inY, inW, inH,
+                          { 0.025f, 0.055f, 0.085f, 0.90f * alphaMul },
+                          { 0.055f, 0.095f, 0.130f, 0.86f * alphaMul });
+
+            // Vertical fill draining top-to-bottom (anchored at bottom, matching vanilla MH3!)
+            const float fillH = inH * oxyFrac;
+            const float fillY = inY + (inH - fillH);
+            if (fillH > 0.5f) {
+                Color oLeft  = oxyLow ? Color{ 1.00f, 0.48f, 0.42f, 0.97f } : Color{ 0.58f, 0.96f, 1.00f, 0.96f * alphaMul };
+                Color oRight = oxyLow ? Color{ 0.72f, 0.14f, 0.16f, 0.97f } : Color{ 0.08f, 0.52f, 0.84f, 0.96f * alphaMul };
+                DrawQuadGradH(inX, fillY, inW, fillH, oLeft, oRight);
+                // Crisp vertical glass specular stripe along left side
+                DrawRectSolid(inX, fillY, std::max(1.0f, 1.5f * Ho), fillH, { 0.94f, 0.99f, 1.00f, 0.40f * alphaMul });
+                // Luminous meniscus highlight at the live top surface
+                if (oxyFrac < 0.995f && fillH > 2.5f) {
+                    DrawQuadGradV(inX, fillY, inW, std::min(fillH, 4.5f * Ho),
+                                  { 0.96f, 1.00f, 1.00f, 0.72f * alphaMul }, { 0.96f, 1.00f, 1.00f, 0.0f });
+                }
+                // Subtle rising air-bubble sparkles when underwater
+                if (s.underwater && fillH > 12.0f * Ho) {
+                    SetScissorClip(inX, fillY, inW, fillH);
+                    for (int bIdx = 0; bIdx < 3; ++bIdx) {
+                        const float phase = float(std::fmod(time * (0.42 + 0.11 * bIdx) + bIdx * 0.37, 1.0));
+                        const float by = (inY + inH) - phase * fillH;
+                        const float bx = inX + inW * (0.28f + 0.24f * float(bIdx));
+                        const Color bCol = { 0.92f, 1.00f, 1.00f, 0.48f * (1.0f - phase * 0.5f) };
+                        DrawAADisc(bx, by, std::max(1.2f, 1.35f * Ho), bCol, bCol, 0.0f);
+                    }
+                    ClearScissorClip();
+                }
+            }
+
+            // Forged-gold / aqua diamond end-clasps at top and bottom of the vertical gauge
+            const Color oClaspFill = oxyLow ? Color{ 1.0f, 0.44f, 0.38f, 0.96f } : Color{ 0.68f, 0.95f, 1.00f, 0.94f * alphaMul };
+            const Color oClaspEdge = { 0.08f, 0.14f, 0.18f, 0.92f * alphaMul };
+            DrawDiamondClasp(oxyX + oxyW * 0.5f, oxyY + 0.5f * Ho, 4.2f * Ho, 2.8f * Ho, oClaspFill, oClaspEdge);
+            DrawDiamondClasp(oxyX + oxyW * 0.5f, oxyY + oxyH - 0.5f * Ho, 3.8f * Ho, 2.6f * Ho, oClaspFill, oClaspEdge);
+        }
+    }
+
+    void RenderBowgunReticle() {
+        const auto st = BowgunModern::GetReticleState();
+        if (!st.visible || st.alpha <= 0.01f) return;
+
+        // Center strictly on the rendered 3D game viewport so shots converge dead-center
+        // even on ultrawide or letterboxed displays.
+        const bool hasPresent = (m_presentW > 0 && m_presentH > 0);
+        const float cx = hasPresent ? (float(m_presentX) + float(m_presentW) * 0.5f) : (float(m_width) * 0.5f);
+        const float cy = hasPresent ? (float(m_presentY) + float(m_presentH) * 0.5f) : (float(m_height) * 0.5f);
+        const float S = UiScale();
+
+        const float a = st.alpha * (st.reloading ? 0.55f : 0.96f);
+        const float spread = (st.reloading ? 9.0f : 0.0f) + st.recoil * 7.5f;
+        const float gap = (7.5f + spread) * S;
+        const float tickLen = 9.5f * S;
+        const float thick = std::max(2.0f, 2.2f * S);
+        const float outline = thick + 2.0f * S;
+        const float dotR = 2.4f * S;
+
+        const Color shadowCol = { 0.02f, 0.04f, 0.06f, 0.72f * a };
+        const Color mainCol = st.reloading
+            ? Color{ 0.96f, 0.80f, 0.35f, a }
+            : Color{ 0.98f, 0.98f, 0.92f, a };
+        const Color ringCol = st.reloading
+            ? Color{ 0.98f, 0.76f, 0.25f, 0.45f * a }
+            : Color{ 0.98f, 0.88f, 0.48f, 0.48f * a };
+
+        // Subtle outer ring (MHW/Rise style)
+        const float outerR = (18.5f + spread * 0.7f) * S;
+        DrawAADisc(cx, cy, outerR, { 0.0f, 0.0f, 0.0f, 0.0f }, ringCol, 0.09f);
+
+        // 4 directional ticks with crisp dark outline for visibility on bright snow/sand/water
+        auto drawTick = [&](float x, float y, float w, float h) {
+            DrawRectSolid(x - 1.0f * S, y - 1.0f * S, w + 2.0f * S, h + 2.0f * S, shadowCol);
+            DrawRectSolid(x, y, w, h, mainCol);
+        };
+        // Top, Bottom, Left, Right
+        drawTick(cx - thick * 0.5f, cy - gap - tickLen, thick, tickLen);
+        drawTick(cx - thick * 0.5f, cy + gap,           thick, tickLen);
+        drawTick(cx - gap - tickLen, cy - thick * 0.5f, tickLen, thick);
+        drawTick(cx + gap,           cy - thick * 0.5f, tickLen, thick);
+
+        // Center dot
+        DrawAADisc(cx, cy, dotR + 1.0f * S, shadowCol, shadowCol, 0.0f);
+        DrawAADisc(cx, cy, dotR, mainCol, mainCol, 0.0f);
+        (void)outline;
+    }
+
     void RenderTargetCameraBadges() {
         m_targetBadgeHits.clear();
         if (!m_targetCameraEnabled || !TargetCamera::IsEnabled()) return;
@@ -1930,18 +2708,20 @@ private:
         const auto targets = TargetCamera::GetActiveTargets();
         if (targets.empty()) return;
 
+        const auto noticeT = HudLayout::GetTransform(HudLayout::Notices);
+        const float nScale = noticeT.scale;
         const uint32_t focusedWork = TargetCamera::GetFocusedWork();
-        const float pillH = m_unit * 0.052f;
+        const float pillH = m_unit * 0.052f * nScale;
         const float margin = m_unit * 0.025f;
-        const float gap = m_unit * 0.012f;
+        const float gap = m_unit * 0.012f * nScale;
 
-        float startX = margin;
+        float startX = margin + noticeT.offsetX * float(m_width);
         if (m_showFpsHud) {
             const float temp = GetDeviceTemperature();
             const float fpsW = (temp > 0.0f) ? (m_unit * 0.22f) : (m_unit * 0.16f);
-            startX = margin + fpsW + gap;
+            startX = margin + fpsW + gap + noticeT.offsetX * float(m_width);
         }
-        const float badgeY = float(m_height) - pillH - margin;
+        const float badgeY = float(m_height) - pillH - margin + noticeT.offsetY * float(m_height);
         const float fontSize = pillH * 0.48f;
         const float iconR = pillH * 0.34f;
         float curX = startX;
@@ -2006,19 +2786,6 @@ private:
 
             m_targetBadgeHits.push_back({ curX, badgeY, badgeW, pillH, t.work });
             curX += badgeW + gap * 0.75f;
-        }
-
-        // Show subtle [L+<>] hint pill when 2+ large monsters are in the area
-        if (maxShow >= 2) {
-            const char* hint = "L+<>";
-            const float hintFont = pillH * 0.40f;
-            const float hintW = MeasureText(hint, hintFont) + pillH * 0.45f;
-            if (curX + hintW <= float(m_width) - margin) {
-                DrawRoundedRect(curX, badgeY + pillH * 0.12f, hintW, pillH * 0.76f, pillH * 0.38f,
-                                { 0.025f, 0.085f, 0.120f, 0.78f }, { 0.25f, 0.72f, 0.84f, 0.65f });
-                DrawButtonLabel(curX + hintW * 0.5f, badgeY + pillH * 0.5f, hint, hintFont,
-                                { 0.72f, 0.92f, 0.98f, 0.90f });
-            }
         }
     }
 
@@ -2117,20 +2884,7 @@ private:
             DrawButtonLabel(btn.pos.x, btn.pos.y, btn.label, textSize, textCol);
         }
 
-        // 5. Gear / Menu Button
-        float gAlpha = GearAlpha();
-        if (gAlpha > 0.001f) {
-            const CustomSkinTex* gearSkin = GetSkinTex("GEAR");
-            if (gearSkin && gearSkin->tex) {
-                DrawCustomSkin(*gearSkin, false, m_gearPos.x, m_gearPos.y, m_gearRadius, op * gAlpha);
-            } else {
-                DrawAADisc(m_gearPos.x, m_gearPos.y, m_gearRadius,
-                           { 0.08f, 0.40f, 0.48f, 0.75f * op * gAlpha }, { 0.25f, 0.90f, 0.95f, 0.95f * op * gAlpha }, 0.10f);
-                Color gearText = COL_WHITE;
-                gearText.a *= op * gAlpha;
-                DrawButtonLabel(m_gearPos.x, m_gearPos.y, "⚙", m_gearRadius * 1.05f, gearText);
-            }
-        }
+        // 5. Floating Gear / Menu Button hidden — port options are accessed via Select (-) -> "Opcs."
 
         // 6. FPS HUD Pill (if enabled)
         RenderFpsHud();
@@ -2532,6 +3286,94 @@ private:
             SaveLayoutConfig();
         });
         curY += cTgtH + gap;
+
+        // Card: Caminar al beber (Walk While Drinking)
+        float cDrinkH = 138.0f * S;
+        DrawModernCard(x, curY, w, cDrinkH, S,
+                       Tr("Caminar al beber (estilo MHW/Rise)", "Walk While Drinking (MHW/Rise Style)"),
+                       Tr("Permite caminar en tierra y nadar lento bajo el agua al tomar pociones y bebidas",
+                          "Move on land and swim slowly underwater while drinking potions and drinks"));
+        DrawInteractiveButton(x + 24.0f * S, curY + 74.0f * S, dmgHalfW, btnH, S,
+                              Tr("Caminar al beber: ACTIVADO", "Walk While Drinking: ENABLED"),
+                              m_drinkWalkEnabled, [this]() {
+            m_drinkWalkEnabled = true;
+            DrinkWalk::SetEnabled(true);
+            SaveLayoutConfig();
+        });
+        DrawInteractiveButton(x + 24.0f * S + dmgHalfW + 14.0f * S, curY + 74.0f * S, dmgHalfW, btnH, S,
+                              Tr("Caminar al beber: DESACTIVADO", "Walk While Drinking: DISABLED"),
+                              !m_drinkWalkEnabled, [this]() {
+            m_drinkWalkEnabled = false;
+            DrinkWalk::SetEnabled(false);
+            SaveLayoutConfig();
+        });
+        curY += cDrinkH + gap;
+
+        // Card: Ballesta Moderna (Modern Bowgun Aim & Move)
+        float cBowgunH = 138.0f * S;
+        DrawModernCard(x, curY, w, cBowgunH, S,
+                       Tr("Ballesta moderna (estilo MHW/Rise)", "Modern Bowgun Aim & Move (MHW/Rise Style)"),
+                       Tr("Mantener R hace zoom con mirilla céntrica (stick der. gira cámara y mirilla) • Muévete al disparar y recargar",
+                          "Hold R for over-the-shoulder zoom & centered reticle (right stick aims) • Move while shooting & reloading"));
+        DrawInteractiveButton(x + 24.0f * S, curY + 74.0f * S, dmgHalfW, btnH, S,
+                              Tr("Ballesta moderna: ACTIVADA", "Modern Bowgun: ENABLED"),
+                              m_modernBowgunEnabled, [this]() {
+            m_modernBowgunEnabled = true;
+            BowgunModern::SetEnabled(true);
+            SaveLayoutConfig();
+        });
+        DrawInteractiveButton(x + 24.0f * S + dmgHalfW + 14.0f * S, curY + 74.0f * S, dmgHalfW, btnH, S,
+                              Tr("Ballesta moderna: DESACTIVADA", "Modern Bowgun: DISABLED"),
+                              !m_modernBowgunEnabled, [this]() {
+            m_modernBowgunEnabled = false;
+            BowgunModern::SetEnabled(false);
+            SaveLayoutConfig();
+        });
+        curY += cBowgunH + gap;
+
+        // Card: Vibración del mando estilo MH Rise (Dual-Motor HD Haptics)
+        float cRumbleH = 138.0f * S;
+        DrawModernCard(x, curY, w, cRumbleH, S,
+                       Tr("Vibración del mando (estilo MH Rise)", "Controller Vibration (MH Rise Style)"),
+                       Tr("Vibración dual HD en impactos de arma, ballesta, cargas, golpes recibidos, rugidos y temblores",
+                          "Dual-motor HD haptics for weapon hitstop, bowgun recoil, charges, hits taken, roars & tremors"));
+        const float rGap = 10.0f * S;
+        const float rBtnW = (w - 48.0f * S - 3.0f * rGap) * 0.25f;
+        const char* rLabelsEs[4] = { "Desact.", "Suave", "Normal", "Fuerte" };
+        const char* rLabelsEn[4] = { "Off", "Soft", "Normal", "Strong" };
+        for (int rl = 0; rl < 4; ++rl) {
+            DrawInteractiveButton(x + 24.0f * S + rl * (rBtnW + rGap), curY + 74.0f * S, rBtnW, btnH, S,
+                                  Tr(rLabelsEs[rl], rLabelsEn[rl]),
+                                  m_riseRumbleLevel == rl, [this, rl]() {
+                m_riseRumbleLevel = rl;
+                RiseRumble::SetLevel(rl);
+                if (rl > 0) RiseRumble::PlayPreviewPulse();
+                SaveLayoutConfig();
+            }, 15.0f * S);
+        }
+        curY += cRumbleH + gap;
+
+        // Card: HUD estilo MH Wilds (Vida, Stamina y Filo)
+        float cWildsHudH = 138.0f * S;
+        DrawModernCard(x, curY, w, cWildsHudH, S,
+                       Tr("HUD estilo MH Wilds (Vida, Stamina y Filo)", "MH Wilds-Style HUD (Health, Stamina & Sharpness)"),
+                       Tr("Barra de vida con onda ECG reactiva, stamina dorada y hoja de filo dinámica como en MH Wilds",
+                          "Reactive ECG heartbeat health bar, golden stamina bar & dynamic sharpness blade like MH Wilds"));
+        DrawInteractiveButton(x + 24.0f * S, curY + 74.0f * S, dmgHalfW, btnH, S,
+                              Tr("HUD MH Wilds: ACTIVADO", "MH Wilds HUD: ENABLED"),
+                              m_wildsHudEnabled, [this]() {
+            m_wildsHudEnabled = true;
+            WildsHud::SetEnabled(true);
+            SaveLayoutConfig();
+        });
+        DrawInteractiveButton(x + 24.0f * S + dmgHalfW + 14.0f * S, curY + 74.0f * S, dmgHalfW, btnH, S,
+                              Tr("HUD MH Wilds: DESACTIVADO", "MH Wilds HUD: DISABLED"),
+                              !m_wildsHudEnabled, [this]() {
+            m_wildsHudEnabled = false;
+            WildsHud::SetEnabled(false);
+            SaveLayoutConfig();
+        });
+        curY += cWildsHudH + gap;
 
         // Card 4: Restart Action Card
         float c3H = 140.0f * S;
@@ -3720,6 +4562,324 @@ private:
     }
 
     // -------------------------------------------------------------
+    // Editor Interactivo de HUD en Partida (Posición y Tamaño de TODO)
+    // -------------------------------------------------------------
+    void GetHudViewport(float& vpX, float& vpY, float& vpW, float& vpH) const {
+        vpX = 0.0f; vpY = 0.0f; vpW = float(m_width); vpH = float(m_height);
+        if (m_presentW > 0 && m_presentH > 0) {
+            const float scaleX = (m_presentDrawableW > 0) ? (float(m_width) / float(m_presentDrawableW)) : 1.0f;
+            const float scaleY = (m_presentDrawableH > 0) ? (float(m_height) / float(m_presentDrawableH)) : 1.0f;
+            vpX = float(m_presentX) * scaleX;
+            vpY = float(m_presentY) * scaleY;
+            vpW = float(m_presentW) * scaleX;
+            vpH = float(m_presentH) * scaleY;
+        }
+        if (vpW < 64.0f) vpW = float(m_width);
+        if (vpH < 64.0f) vpH = float(m_height);
+    }
+
+    void ComputeHudToolbarRect(float& barX, float& barY, float& barW, float& barH) const {
+        const float S = UiScale();
+        barW = std::min(float(m_width) * 0.94f, 760.0f * S);
+        barH = 92.0f * S;
+        barX = (float(m_width) - barW) * 0.5f;
+        // Move toolbar to TOP when editing bottom HUD elements (Items / Notices) so it never blocks them!
+        const auto selRect = HudLayout::GetCurrentRect(m_selectedHudElement);
+        const bool selNearBottom = (selRect.y + selRect.h * 0.5f) > 0.55f;
+        barY = selNearBottom ? (12.0f * S) : (float(m_height) - barH - 12.0f * S);
+    }
+
+    void PollHudEditControls() {
+        static bool lastL = false, lastR = false, lastB = false, lastStart = false;
+        static int64_t lastStepMs = 0;
+
+        bool up = false, down = false, left = false, right = false;
+        bool a = false, b = false, lBtn = false, rBtn = false, zlBtn = false, zrBtn = false, startBtn = false;
+
+        int numKeys = 0;
+        const bool* keys = SDL_GetKeyboardState(&numKeys);
+        if (keys && numKeys > SDL_SCANCODE_ESCAPE) {
+            if (keys[SDL_SCANCODE_UP]    || keys[SDL_SCANCODE_W]) up = true;
+            if (keys[SDL_SCANCODE_DOWN]  || keys[SDL_SCANCODE_S]) down = true;
+            if (keys[SDL_SCANCODE_LEFT]  || keys[SDL_SCANCODE_A]) left = true;
+            if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) right = true;
+            if (keys[SDL_SCANCODE_Q]) lBtn = true;
+            if (keys[SDL_SCANCODE_E]) rBtn = true;
+            if (keys[SDL_SCANCODE_MINUS] || keys[SDL_SCANCODE_KP_MINUS]) zlBtn = true;
+            if (keys[SDL_SCANCODE_EQUALS] || keys[SDL_SCANCODE_KP_PLUS]) zrBtn = true;
+            if (keys[SDL_SCANCODE_ESCAPE] || keys[SDL_SCANCODE_BACKSPACE]) b = true;
+            if (keys[SDL_SCANCODE_RETURN]) startBtn = true;
+        }
+        Gamepad_ReadMenuInput(&up, &down, &left, &right, &a, &b, &lBtn, &rBtn, &zlBtn, &zrBtn, &startBtn);
+
+        const int64_t now = NowMs();
+        // Guard brief button release right after opening editor
+        if (now - m_modalOpenedAtMs < 240) {
+            lastL = lBtn; lastR = rBtn; lastB = b; lastStart = startBtn;
+            return;
+        }
+
+        if (lBtn && !lastL) {
+            m_selectedHudElement = (m_selectedHudElement + HudLayout::Count - 1) % HudLayout::Count;
+            StartPortMenu::QueueSound(3);
+        } else if (rBtn && !lastR) {
+            m_selectedHudElement = (m_selectedHudElement + 1) % HudLayout::Count;
+            StartPortMenu::QueueSound(3);
+        } else if ((b && !lastB) || (startBtn && !lastStart)) {
+            HudLayout::SaveConfig();
+            m_hudEditMode = false;
+            m_hudDragging = false;
+            m_hudDragFingerId = -1;
+            SyncDesktopCursorForModals();
+            StartPortMenu::QueueSound(0);
+            lastL = lBtn; lastR = rBtn; lastB = b; lastStart = startBtn;
+            return;
+        }
+
+        if ((up || down || left || right || zlBtn || zrBtn) && (now - lastStepMs >= 24)) {
+            lastStepMs = now;
+            auto t = HudLayout::GetTransform(m_selectedHudElement);
+            constexpr float kMoveStep = 0.008f;
+            constexpr float kScaleStep = 0.025f;
+            if (left)  t.offsetX -= kMoveStep;
+            if (right) t.offsetX += kMoveStep;
+            if (up)    t.offsetY -= kMoveStep;
+            if (down)  t.offsetY += kMoveStep;
+            if (zlBtn) t.scale   -= kScaleStep;
+            if (zrBtn) t.scale   += kScaleStep;
+            HudLayout::SetTransform(m_selectedHudElement, t.offsetX, t.offsetY, t.scale);
+        }
+
+        lastL = lBtn; lastR = rBtn; lastB = b; lastStart = startBtn;
+    }
+
+    void RenderHudEditMode() {
+        PollHudEditControls();
+        if (!m_hudEditMode) return;
+
+        const float S = UiScale();
+        float vpX = 0.0f, vpY = 0.0f, vpW = float(m_width), vpH = float(m_height);
+        GetHudViewport(vpX, vpY, vpW, vpH);
+
+        // Light tint so the live in-game HUD stays crisp & clearly visible underneath
+        DrawRectSolid(0, 0, float(m_width), float(m_height), { 0.0f, 0.0f, 0.0f, 0.22f });
+
+        // Draw draggable highlight frames for ALL 8 HUD elements
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int i = 0; i < HudLayout::Count; ++i) {
+                const bool isSel = (i == m_selectedHudElement);
+                if ((pass == 0 && isSel) || (pass == 1 && !isSel)) continue;
+
+                const auto r = HudLayout::GetCurrentRect(i);
+                const auto t = HudLayout::GetTransform(i);
+                const float rx = vpX + r.x * vpW;
+                const float ry = vpY + r.y * vpH;
+                const float rw = std::max(28.0f * S, r.w * vpW);
+                const float rh = std::max(24.0f * S, r.h * vpH);
+
+                const Color fillCol   = isSel ? Color{ 1.00f, 0.84f, 0.22f, 0.16f } : Color{ 0.16f, 0.65f, 0.85f, 0.08f };
+                const Color borderCol = isSel ? Color{ 1.00f, 0.88f, 0.26f, 0.98f } : Color{ 0.40f, 0.85f, 1.00f, 0.62f };
+                DrawRoundedRect(rx, ry, rw, rh, 6.0f * S, fillCol, borderCol);
+
+                if (isSel) {
+                    const float hR = 4.5f * S;
+                    const Color hFill = { 1.00f, 0.92f, 0.40f, 0.98f };
+                    const Color hEdge = { 0.12f, 0.10f, 0.05f, 0.95f };
+                    DrawDiamondClasp(rx,      ry,      hR, hR, hFill, hEdge);
+                    DrawDiamondClasp(rx + rw, ry,      hR, hR, hFill, hEdge);
+                    DrawDiamondClasp(rx,      ry + rh, hR, hR, hFill, hEdge);
+                    DrawDiamondClasp(rx + rw, ry + rh, hR, hR, hFill, hEdge);
+                }
+
+                // Compact readable name badge
+                char tag[64];
+                if (isSel) {
+                    std::snprintf(tag, sizeof(tag), "%s (%d%%)",
+                                  HudLayout::GetElementName(i, m_langChoice),
+                                  int(std::lround(t.scale * 100.0f)));
+                } else {
+                    std::snprintf(tag, sizeof(tag), "%s", HudLayout::GetElementName(i, m_langChoice));
+                }
+                const float fontSz = (isSel ? 13.5f : 11.5f) * S;
+                const float tw = MeasureText(tag, fontSz);
+                const float pillW = tw + 14.0f * S;
+                const float pillH = fontSz + 8.0f * S;
+                const float pillX = std::clamp(rx + (rw - pillW) * 0.5f, 6.0f * S, float(m_width) - pillW - 6.0f * S);
+                const float pillY = std::clamp(ry + (rh - pillH) * 0.5f, 6.0f * S, float(m_height) - pillH - 6.0f * S);
+                DrawRoundedRect(pillX, pillY, pillW, pillH, 5.0f * S,
+                                isSel ? Color{ 0.12f, 0.10f, 0.04f, 0.90f } : Color{ 0.04f, 0.09f, 0.13f, 0.78f },
+                                borderCol);
+                DrawButtonLabel(pillX + pillW * 0.5f, pillY + pillH * 0.5f, tag, fontSz,
+                                isSel ? Color{ 1.00f, 0.92f, 0.45f, 1.0f } : Color{ 0.85f, 0.95f, 1.00f, 0.92f });
+            }
+        }
+
+        // Floating HUD Editor Toolbar (auto-positioned away from selected element!)
+        float barX = 0.0f, barY = 0.0f, barW = 0.0f, barH = 0.0f;
+        ComputeHudToolbarRect(barX, barY, barW, barH);
+        DrawRoundedRect(barX, barY, barW, barH, 12.0f * S, { 0.04f, 0.07f, 0.10f, 0.92f }, COL_CYAN);
+
+        // Header line inside toolbar: Element name + current scale + instructions
+        const auto selT = HudLayout::GetTransform(m_selectedHudElement);
+        char hdr[160];
+        std::snprintf(hdr, sizeof(hdr), "%s: %s  (%d%%)  |  %s",
+                      Tr("EDITAR HUD", "EDIT HUD"),
+                      HudLayout::GetElementName(m_selectedHudElement, m_langChoice),
+                      int(std::lround(selT.scale * 100.0f)),
+                      Tr("Arrastra o usa D-Pad/Stick • L/R cambiar • B guardar",
+                         "Drag or D-Pad/Stick • L/R switch • B save"));
+        DrawButtonLabel(barX + barW * 0.5f, barY + 18.0f * S, hdr, 12.5f * S, COL_CYAN);
+
+        // 7 action buttons along the bottom of the toolbar
+        const float pad = 8.0f * S;
+        const float gap = 6.0f * S;
+        const int nBtns = 7;
+        const float bw = (barW - pad * 2.0f - gap * float(nBtns - 1)) / float(nBtns);
+        const float bh = 42.0f * S;
+        const float by = barY + 38.0f * S;
+
+        const char* labels[7] = {
+            "◀",
+            "▶",
+            Tr("[-] Tam.", "[-] Size"),
+            Tr("[+] Tam.", "[+] Size"),
+            Tr("Reiniciar", "Reset"),
+            Tr("Todo", "All"),
+            Tr("Guardar", "Save")
+        };
+        for (int b = 0; b < nBtns; ++b) {
+            const float bx = barX + pad + float(b) * (bw + gap);
+            Color bg = COL_INACTIVE_CHIP;
+            Color bd = COL_CHIP_BORDER;
+            Color tx = COL_WHITE;
+            if (b == 4 || b == 5) {
+                bg = { 0.34f, 0.14f, 0.14f, 0.88f };
+                bd = { 0.82f, 0.32f, 0.32f, 0.92f };
+            } else if (b == 6) {
+                bg = COL_ACTIVE_CHIP;
+                bd = COL_CYAN;
+                tx = COL_ACTIVE_TEXT;
+            }
+            DrawRoundedRect(bx, by, bw, bh, 8.0f * S, bg, bd);
+            DrawButtonLabel(bx + bw * 0.5f, by + bh * 0.5f, labels[b], 13.5f * S, tx);
+        }
+    }
+
+    void HandleHudEditTouchDown(int pointerId, float px, float py) {
+        const float S = UiScale();
+        float barX = 0.0f, barY = 0.0f, barW = 0.0f, barH = 0.0f;
+        ComputeHudToolbarRect(barX, barY, barW, barH);
+
+        // Check toolbar buttons first
+        if (px >= barX && px <= barX + barW && py >= barY && py <= barY + barH) {
+            const float pad = 8.0f * S;
+            const float gap = 6.0f * S;
+            const int nBtns = 7;
+            const float bw = (barW - pad * 2.0f - gap * float(nBtns - 1)) / float(nBtns);
+            const float bh = 42.0f * S;
+            const float by = barY + 38.0f * S;
+            if (py >= by && py <= by + bh) {
+                for (int b = 0; b < nBtns; ++b) {
+                    const float bx = barX + pad + float(b) * (bw + gap);
+                    if (px >= bx && px <= bx + bw) {
+                        if (b == 0) {
+                            m_selectedHudElement = (m_selectedHudElement + HudLayout::Count - 1) % HudLayout::Count;
+                            StartPortMenu::QueueSound(3);
+                        } else if (b == 1) {
+                            m_selectedHudElement = (m_selectedHudElement + 1) % HudLayout::Count;
+                            StartPortMenu::QueueSound(3);
+                        } else if (b == 2) {
+                            auto t = HudLayout::GetTransform(m_selectedHudElement);
+                            HudLayout::SetTransform(m_selectedHudElement, t.offsetX, t.offsetY, t.scale - 0.05f);
+                            StartPortMenu::QueueSound(3);
+                        } else if (b == 3) {
+                            auto t = HudLayout::GetTransform(m_selectedHudElement);
+                            HudLayout::SetTransform(m_selectedHudElement, t.offsetX, t.offsetY, t.scale + 0.05f);
+                            StartPortMenu::QueueSound(3);
+                        } else if (b == 4) {
+                            HudLayout::ResetElement(m_selectedHudElement);
+                            StartPortMenu::QueueSound(1);
+                        } else if (b == 5) {
+                            HudLayout::ResetAll();
+                            StartPortMenu::QueueSound(1);
+                        } else if (b == 6) {
+                            HudLayout::SaveConfig();
+                            m_hudEditMode = false;
+                            m_hudDragging = false;
+                            m_hudDragFingerId = -1;
+                            SyncDesktopCursorForModals();
+                            StartPortMenu::QueueSound(0);
+                        }
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+
+        // Hit-test HUD element boxes (selected element gets priority if overlapping)
+        float vpX = 0.0f, vpY = 0.0f, vpW = float(m_width), vpH = float(m_height);
+        GetHudViewport(vpX, vpY, vpW, vpH);
+
+        int hitElem = -1;
+        auto testBox = [&](int idx) -> bool {
+            const auto r = HudLayout::GetCurrentRect(idx);
+            const float rx = vpX + r.x * vpW;
+            const float ry = vpY + r.y * vpH;
+            const float rw = std::max(36.0f * S, r.w * vpW);
+            const float rh = std::max(32.0f * S, r.h * vpH);
+            const float padHit = 8.0f * S;
+            return (px >= rx - padHit && px <= rx + rw + padHit &&
+                    py >= ry - padHit && py <= ry + rh + padHit);
+        };
+        if (testBox(m_selectedHudElement)) {
+            hitElem = m_selectedHudElement;
+        } else {
+            for (int i = 0; i < HudLayout::Count; ++i) {
+                if (testBox(i)) {
+                    hitElem = i;
+                    break;
+                }
+            }
+        }
+        if (hitElem >= 0) {
+            if (hitElem != m_selectedHudElement) {
+                m_selectedHudElement = hitElem;
+                StartPortMenu::QueueSound(3);
+            }
+        }
+
+        // Start dragging the active element smoothly from anywhere outside the toolbar
+        const auto curT = HudLayout::GetTransform(m_selectedHudElement);
+        m_hudDragging = true;
+        m_hudDragFingerId = pointerId;
+        m_hudDragStartX = px;
+        m_hudDragStartY = py;
+        m_hudDragOrigOffX = curT.offsetX;
+        m_hudDragOrigOffY = curT.offsetY;
+    }
+
+    void HandleHudEditTouchMove(int pointerId, float px, float py) {
+        if (!m_hudDragging || m_hudDragFingerId != pointerId) return;
+        float vpX = 0.0f, vpY = 0.0f, vpW = float(m_width), vpH = float(m_height);
+        GetHudViewport(vpX, vpY, vpW, vpH);
+        const float dxNorm = (px - m_hudDragStartX) / std::max(64.0f, vpW);
+        const float dyNorm = (py - m_hudDragStartY) / std::max(64.0f, vpH);
+        const auto curT = HudLayout::GetTransform(m_selectedHudElement);
+        HudLayout::SetTransform(m_selectedHudElement,
+                                m_hudDragOrigOffX + dxNorm,
+                                m_hudDragOrigOffY + dyNorm,
+                                curT.scale);
+    }
+
+    void HandleHudEditTouchUp(int pointerId) {
+        if (m_hudDragFingerId == pointerId) {
+            m_hudDragging = false;
+            m_hudDragFingerId = -1;
+        }
+    }
+
+    // -------------------------------------------------------------
     // Cambiar Diseño de Botones (.PNG por botón) + Selector de Archivos
     // -------------------------------------------------------------
     void OpenPngPickerForSlot(const std::string& slotId) {
@@ -4128,6 +5288,7 @@ private:
             m_gamepadMappingOpen = false;
             m_listeningAction = -1;
             Gamepad_SaveConfig();
+            SyncDesktopCursorForModals();
         }, 20.0f * S, { 0.38f, 0.14f, 0.18f, 0.95f }, { 0.88f, 0.34f, 0.40f, 1.0f });
 
         // Divider
@@ -4159,6 +5320,7 @@ private:
             m_gamepadMappingOpen = false;
             m_listeningAction = -1;
             Gamepad_SaveConfig();
+            SyncDesktopCursorForModals();
         }, 15.5f * S, { 0.10f, 0.36f, 0.46f, 0.95f }, COL_CYAN);
 
         // Scrollable List Area
@@ -4252,6 +5414,35 @@ private:
             float thumbY = listTop + scrollNorm * (listH - thumbH);
             DrawRoundedRect(sbX, thumbY, sbW, thumbH, sbW * 0.5f, COL_CYAN, COL_CYAN);
         }
+
+        // Allow Esc / Gamepad B to save & close cleanly when not listening for a rebind
+        if (m_listeningAction < 0 && NowMs() >= m_modalOpenedAtMs + 260) {
+            bool closeReq = false;
+            int nKeys = 0;
+            const bool* keys = SDL_GetKeyboardState(&nKeys);
+            if (keys && nKeys > SDL_SCANCODE_ESCAPE && keys[SDL_SCANCODE_ESCAPE]) {
+                closeReq = true;
+            }
+            const bool xboxLayout = (Gamepad_GetLayout() == 1);
+            const SDL_GamepadButton cancelBtn = xboxLayout ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
+            int gpCount = 0;
+            if (SDL_JoystickID* gps = SDL_GetGamepads(&gpCount)) {
+                for (int i = 0; i < gpCount; ++i) {
+                    if (SDL_Gamepad* pad = SDL_GetGamepadFromID(gps[i])) {
+                        if (SDL_GetGamepadButton(pad, cancelBtn)) closeReq = true;
+                        break;
+                    }
+                }
+                SDL_free(gps);
+            }
+            if (closeReq) {
+                m_gamepadMappingOpen = false;
+                m_listeningAction = -1;
+                Gamepad_SaveConfig();
+                SyncDesktopCursorForModals();
+                StartPortMenu::QueueSound(1);
+            }
+        }
     }
 
     void RenderKeyboardMappingModal() {
@@ -4297,6 +5488,7 @@ private:
             m_keyboardMappingOpen = false;
             m_kbListeningAction = -1;
             Keyboard_SaveConfig();
+            SyncDesktopCursorForModals();
         }, 20.0f * S, { 0.38f, 0.14f, 0.18f, 0.95f }, { 0.88f, 0.34f, 0.40f, 1.0f });
 
         float divY = padY + 70.0f * S;
@@ -4319,6 +5511,7 @@ private:
             m_keyboardMappingOpen = false;
             m_kbListeningAction = -1;
             Keyboard_SaveConfig();
+            SyncDesktopCursorForModals();
         }, 15.5f * S, { 0.10f, 0.36f, 0.46f, 0.95f }, COL_CYAN);
 
         float listTop = divY + 10.0f * S;
@@ -4407,6 +5600,607 @@ private:
             float thumbY = listTop + scrollNorm * (listH - thumbH);
             DrawRoundedRect(sbX, thumbY, sbW, thumbH, sbW * 0.5f, COL_CYAN, COL_CYAN);
         }
+
+        // Allow Esc / Gamepad B to save & close cleanly when not listening for a key
+        if (m_kbListeningAction < 0 && NowMs() >= m_modalOpenedAtMs + 260) {
+            bool closeReq = false;
+            int nKeys = 0;
+            const bool* keys = SDL_GetKeyboardState(&nKeys);
+            if (keys && nKeys > SDL_SCANCODE_ESCAPE && keys[SDL_SCANCODE_ESCAPE]) {
+                closeReq = true;
+            }
+            const bool xboxLayout = (Gamepad_GetLayout() == 1);
+            const SDL_GamepadButton cancelBtn = xboxLayout ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
+            int gpCount = 0;
+            if (SDL_JoystickID* gps = SDL_GetGamepads(&gpCount)) {
+                for (int i = 0; i < gpCount; ++i) {
+                    if (SDL_Gamepad* pad = SDL_GetGamepadFromID(gps[i])) {
+                        if (SDL_GetGamepadButton(pad, cancelBtn)) closeReq = true;
+                        break;
+                    }
+                }
+                SDL_free(gps);
+            }
+            if (closeReq) {
+                m_keyboardMappingOpen = false;
+                m_kbListeningAction = -1;
+                Keyboard_SaveConfig();
+                SyncDesktopCursorForModals();
+                StartPortMenu::QueueSound(1);
+            }
+        }
+    }
+
+    void RenderAchievementsModal() {
+        const float S = UiScale();
+
+        // Semi-transparent Scrim
+        DrawRectSolid(0, 0, float(m_width), float(m_height), { 0.0f, 0.0f, 0.0f, 0.82f });
+
+        float padX = float(m_width) * 0.05f;
+        float padY = float(m_height) * 0.04f;
+        float panW = float(m_width) - padX * 2.0f;
+        float panH = float(m_height) - padY * 2.0f;
+
+        DrawRoundedRect(padX, padY, panW, panH, 18.0f * S, COL_BG_DARK, { 0.96f, 0.78f, 0.22f, 0.92f });
+
+        // Header Title & Subtitle
+        DrawText(padX + 24.0f * S, padY + 14.0f * S,
+                 Tr("🏆 Logros y Trofeos", "🏆 Trophies & Achievements"),
+                 25.0f * S, COL_WHITE);
+        DrawText(padX + 24.0f * S, padY + 46.0f * S,
+                 Tr("Sistema de logros de caza, historia, rango del gremio y colección  •  [B / ESC] Cerrar",
+                    "Hunting, story, guild rank and mastery achievements  •  [B / ESC] Close"),
+                 14.0f * S, COL_MUTED);
+
+        // Header Right: Close Button [✕]
+        float closeS = 42.0f * S;
+        float closeX = padX + panW - closeS - 20.0f * S;
+        float closeY = padY + 14.0f * S;
+        DrawInteractiveButton(closeX, closeY, closeS, closeS, S, "✕", false,
+                              [this]() {
+            m_achievementsModalOpen = false;
+            SyncDesktopCursorForModals();
+            StartPortMenu::QueueSound(1);
+        }, 20.0f * S, { 0.38f, 0.14f, 0.18f, 0.95f }, { 0.88f, 0.34f, 0.40f, 1.0f });
+
+        float divY = padY + 72.0f * S;
+        DrawRectSolid(padX + 20.0f * S, divY, panW - 40.0f * S, 1.5f * S, COL_PANEL_BORDER);
+
+        float contentTop = divY + 12.0f * S;
+        float contentBottom = padY + panH - 14.0f * S;
+        float viewportH = std::max(60.0f * S, contentBottom - contentTop);
+        float contentX = padX + 22.0f * S;
+        float contentW = panW - 44.0f * S - 14.0f * S;
+
+        m_scrollAreaX = padX;
+        m_scrollAreaY = contentTop;
+        m_scrollAreaW = panW;
+        m_scrollAreaH = viewportH;
+
+        m_menuScrollY = std::clamp(m_menuScrollY, 0.0f, m_menuMaxScrollY);
+        float startY = contentTop - m_menuScrollY;
+
+        SetScissorClip(padX + 6.0f * S, contentTop, panW - 12.0f * S, viewportH);
+        float totalContentH = RenderTabAchievements(contentX, startY, contentW, S);
+        ClearScissorClip();
+
+        m_menuMaxScrollY = std::max(0.0f, totalContentH - viewportH + 12.0f * S);
+        m_menuScrollY = std::clamp(m_menuScrollY, 0.0f, m_menuMaxScrollY);
+
+        if (m_menuMaxScrollY > 1.0f) {
+            float sbX = padX + panW - 16.0f * S;
+            float sbW = 6.0f * S;
+            DrawRoundedRect(sbX, contentTop, sbW, viewportH, sbW * 0.5f,
+                            { 0.02f, 0.07f, 0.10f, 0.80f }, { 0.08f, 0.25f, 0.32f, 0.60f });
+            float thumbRatio = std::clamp(viewportH / (viewportH + m_menuMaxScrollY), 0.15f, 0.90f);
+            float thumbH = viewportH * thumbRatio;
+            float scrollNorm = std::clamp(m_menuScrollY / m_menuMaxScrollY, 0.0f, 1.0f);
+            float thumbY = contentTop + scrollNorm * (viewportH - thumbH);
+            DrawRoundedRect(sbX, thumbY, sbW, thumbH, sbW * 0.5f, { 0.96f, 0.78f, 0.22f, 1.0f }, { 0.96f, 0.78f, 0.22f, 1.0f });
+        }
+
+        // Gamepad & Keyboard navigation inside Achievements popup (scroll, filter, close)
+        static bool lastLeft = false, lastRight = false;
+        bool up = false, down = false, left = false, right = false, closeReq = false;
+        int nKeys = 0;
+        const bool* keys = SDL_GetKeyboardState(&nKeys);
+        if (keys && nKeys > SDL_SCANCODE_ESCAPE) {
+            if (keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W]) up = true;
+            if (keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S]) down = true;
+            if (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A]) left = true;
+            if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) right = true;
+            if (keys[SDL_SCANCODE_ESCAPE] || keys[SDL_SCANCODE_BACKSPACE]) closeReq = true;
+        }
+        const bool xboxLayout = (Gamepad_GetLayout() == 1);
+        const SDL_GamepadButton cancelBtn = xboxLayout ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
+        int gpCount = 0;
+        if (SDL_JoystickID* gps = SDL_GetGamepads(&gpCount)) {
+            for (int i = 0; i < gpCount; ++i) {
+                if (SDL_Gamepad* pad = SDL_GetGamepadFromID(gps[i])) {
+                    if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP)) up = true;
+                    if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) down = true;
+                    if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT) ||
+                        SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) left = true;
+                    if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) ||
+                        SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) right = true;
+                    if (SDL_GetGamepadButton(pad, cancelBtn) ||
+                        SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START) ||
+                        SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) closeReq = true;
+                    const int16_t sy = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
+                    if (sy < -14000) up = true;
+                    if (sy >  14000) down = true;
+                    break;
+                }
+            }
+            SDL_free(gps);
+        }
+
+        const float scrollSpeed = 14.0f * S;
+        if (up)   m_menuScrollY = std::clamp(m_menuScrollY - scrollSpeed, 0.0f, m_menuMaxScrollY);
+        if (down) m_menuScrollY = std::clamp(m_menuScrollY + scrollSpeed, 0.0f, m_menuMaxScrollY);
+        if (left && !lastLeft) {
+            m_achievementCategory = (m_achievementCategory + 2) % 3;
+            m_menuScrollY = 0.0f;
+            StartPortMenu::QueueSound(3);
+        } else if (right && !lastRight) {
+            m_achievementCategory = (m_achievementCategory + 1) % 3;
+            m_menuScrollY = 0.0f;
+            StartPortMenu::QueueSound(3);
+        }
+        lastLeft = left;
+        lastRight = right;
+
+        if (closeReq && NowMs() >= m_modalOpenedAtMs + 260) {
+            m_achievementsModalOpen = false;
+            SyncDesktopCursorForModals();
+            StartPortMenu::QueueSound(1);
+        }
+    }
+
+    // -------------------------------------------------------------
+    // Cross-Platform Folder Picker Modal (Android + Desktop fallback)
+    // & Save Status Toast Banner
+    // -------------------------------------------------------------
+    static bool LooksLikeSaveFolder(const std::filesystem::path& p) {
+        std::error_code ec;
+        return std::filesystem::exists(p / "title/00010000/524d4850/data", ec) ||
+               std::filesystem::exists(p / "nocopy/data00", ec) ||
+               std::filesystem::exists(p / "data/nocopy/data00", ec) ||
+               std::filesystem::exists(p / "data00", ec);
+    }
+
+    std::string GetDefaultSaveDialogDir(int action) const {
+        const char* user = std::getenv("MH3_USER_DIR");
+        std::error_code ec;
+#if defined(__ANDROID__)
+        std::filesystem::path userDir = (user && *user) ? std::filesystem::path(user) : std::filesystem::path("/storage/emulated/0/MH3");
+        if (action == 3) {
+            auto savesDir = userDir / "saves";
+            std::filesystem::create_directories(savesDir, ec);
+            if (std::filesystem::exists(savesDir, ec)) return savesDir.string();
+        }
+        if (std::filesystem::exists("/storage/emulated/0/Download", ec)) return "/storage/emulated/0/Download";
+        return "/storage/emulated/0";
+#elif defined(_WIN32)
+        const char* home = std::getenv("USERPROFILE");
+        std::filesystem::path userDir = (user && *user) ? std::filesystem::path(user) : std::filesystem::current_path(ec);
+        if (action == 3) {
+            auto savesDir = userDir / "saves";
+            std::filesystem::create_directories(savesDir, ec);
+            if (std::filesystem::exists(savesDir, ec)) return savesDir.string();
+        }
+        if (home && *home) {
+            auto dl = std::filesystem::path(home) / "Downloads";
+            if (std::filesystem::exists(dl, ec)) return dl.string();
+            return std::string(home);
+        }
+        return userDir.string();
+#else
+        const char* home = std::getenv("HOME");
+        std::filesystem::path userDir = (user && *user) ? std::filesystem::path(user) : std::filesystem::current_path(ec);
+        if (action == 3) {
+            auto savesDir = userDir / "saves";
+            std::filesystem::create_directories(savesDir, ec);
+            if (std::filesystem::exists(savesDir, ec)) return savesDir.string();
+        }
+        if (home && *home) {
+            for (const char* sub : { "Downloads", "Descargas" }) {
+                auto dl = std::filesystem::path(home) / sub;
+                if (std::filesystem::exists(dl, ec)) return dl.string();
+            }
+            return std::string(home);
+        }
+        return userDir.string();
+#endif
+    }
+
+    void RefreshFolderPickerEntries() {
+        m_folderPickerEntries.clear();
+        std::error_code ec;
+        std::filesystem::path cur(m_folderPickerDir);
+        if (!std::filesystem::exists(cur, ec) || !std::filesystem::is_directory(cur, ec)) {
+            cur = std::filesystem::path(GetDefaultSaveDialogDir(m_folderPickerAction));
+            m_folderPickerDir = cur.string();
+        }
+
+        std::vector<FolderEntry> dirs;
+        for (const auto& entry : std::filesystem::directory_iterator(cur, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (ec) break;
+            std::error_code ec2;
+            if (!entry.is_directory(ec2)) continue;
+            std::string name = entry.path().filename().string();
+            if (name.empty() || name[0] == '.') continue;
+            FolderEntry fe;
+            fe.name = std::move(name);
+            fe.fullPath = entry.path().string();
+            fe.isSaveDir = LooksLikeSaveFolder(entry.path());
+            dirs.push_back(std::move(fe));
+        }
+        std::sort(dirs.begin(), dirs.end(), [](const FolderEntry& a, const FolderEntry& b) {
+            if (a.isSaveDir != b.isSaveDir) return a.isSaveDir > b.isSaveDir;
+            return a.name < b.name;
+        });
+        m_folderPickerEntries = std::move(dirs);
+        m_folderPickerScrollY = 0.0f;
+        m_folderPickerCursor = 0;
+    }
+
+    void OpenInAppFolderPicker(int action, int returnMode) {
+        if (returnMode > 0) m_portReturnMode = returnMode;
+        m_portMenuMode = 0;
+        m_folderPickerAction = action;
+        m_folderPickerDir = GetDefaultSaveDialogDir(action);
+        m_folderPickerOpen = true;
+        m_modalOpenedAtMs = NowMs();
+        RefreshFolderPickerEntries();
+        SyncDesktopCursorForModals();
+        PushStartPortMenuContext(0);
+    }
+
+    static void SDLCALL OnNativeFolderPicked(void* userdata, const char* const* filelist, int /*filter*/) {
+        auto* self = static_cast<TouchSettingsEngine*>(userdata);
+        if (!self) return;
+        std::lock_guard<std::mutex> lock(self->m_folderDialogMutex);
+        if (!filelist) {
+            // Native OS dialog unavailable/error -> fall back seamlessly to built-in folder picker
+            self->m_nativeDialogFallback = true;
+        } else if (!filelist[0] || filelist[0][0] == '\0') {
+            self->m_nativeDialogCancelled = true;
+        } else {
+            self->m_nativeDialogPickedPath = filelist[0];
+            self->m_nativeDialogCompleted = true;
+        }
+    }
+
+    void RequestSaveFolderAction(int action, int returnMode) {
+        if (returnMode > 0) m_portReturnMode = returnMode;
+        m_portMenuMode = 0;
+        PushStartPortMenuContext(0);
+        StartPortMenu::QueueSound(0);
+
+#if defined(__ANDROID__)
+        // Android uses our touch/gamepad-friendly in-app directory browser over /storage/emulated/0
+        OpenInAppFolderPicker(action, returnMode);
+#else
+        // Linux & Windows: invoke native OS folder dialog via SDL3 (with automatic in-app fallback!)
+        {
+            std::lock_guard<std::mutex> lock(m_folderDialogMutex);
+            m_nativeDialogCompleted = false;
+            m_nativeDialogCancelled = false;
+            m_nativeDialogFallback = false;
+            m_nativeDialogPickedPath.clear();
+        }
+        m_pendingNativeDialogAction = action;
+        m_nativeDialogWaiting = true;
+        SyncDesktopCursorForModals();
+        std::string defaultLoc = GetDefaultSaveDialogDir(action);
+        SDL_ShowOpenFolderDialog(OnNativeFolderPicked, this, aurora_get_window(), defaultLoc.c_str(), false);
+#endif
+    }
+
+    void PollPendingNativeFolderDialog() {
+        if (!m_nativeDialogWaiting) return;
+        bool completed = false, cancelled = false, fallback = false;
+        std::string picked;
+        {
+            std::lock_guard<std::mutex> lock(m_folderDialogMutex);
+            completed = m_nativeDialogCompleted;
+            cancelled = m_nativeDialogCancelled;
+            fallback = m_nativeDialogFallback;
+            if (completed) picked = m_nativeDialogPickedPath;
+            if (completed || cancelled || fallback) {
+                m_nativeDialogCompleted = false;
+                m_nativeDialogCancelled = false;
+                m_nativeDialogFallback = false;
+                m_nativeDialogPickedPath.clear();
+            }
+        }
+        if (!completed && !cancelled && !fallback) return;
+
+        const int act = m_pendingNativeDialogAction;
+        m_nativeDialogWaiting = false;
+        m_pendingNativeDialogAction = 0;
+
+        if (fallback) {
+            OpenInAppFolderPicker(act, m_portReturnMode);
+            return;
+        }
+        if (completed && !picked.empty()) {
+            ExecuteSaveActionWithDir(act, std::filesystem::path(picked));
+        } else {
+            StartPortMenu::QueueSound(1);
+        }
+        SyncDesktopCursorForModals();
+    }
+
+    void ShowSaveStatusToast(bool ok, const std::string& msg) {
+        m_saveToastSuccess = ok;
+        m_saveToastMsg = msg;
+        m_saveToastUntilMs = NowMs() + 4500;
+    }
+
+    void RenderSaveStatusToast() {
+        const int64_t now = NowMs();
+        if (now >= m_saveToastUntilMs || m_saveToastMsg.empty()) return;
+
+        const float S = UiScale();
+        const float remain = float(m_saveToastUntilMs - now) / 1000.0f;
+        const float alpha = std::clamp(remain * 2.5f, 0.0f, 1.0f);
+
+        const float boxW = std::min(float(m_width) * 0.86f, 640.0f * S);
+        const float boxH = 54.0f * S;
+        const float boxX = (float(m_width) - boxW) * 0.5f;
+        const float boxY = 18.0f * S;
+
+        const Color bg = m_saveToastSuccess
+            ? Color{ 0.04f, 0.19f, 0.14f, 0.94f * alpha }
+            : Color{ 0.24f, 0.07f, 0.09f, 0.94f * alpha };
+        const Color border = m_saveToastSuccess
+            ? Color{ 0.28f, 0.88f, 0.62f, 0.98f * alpha }
+            : Color{ 0.95f, 0.36f, 0.40f, 0.98f * alpha };
+
+        DrawRoundedRect(boxX, boxY, boxW, boxH, 12.0f * S, bg, border);
+        const std::string line = (m_saveToastSuccess ? "✓  " : "✕  ") + m_saveToastMsg;
+        DrawButtonLabel(boxX + boxW * 0.5f, boxY + boxH * 0.5f, line.c_str(), 15.0f * S,
+                        { 1.0f, 1.0f, 1.0f, alpha });
+    }
+
+    void RenderFolderPickerModal() {
+        const float S = UiScale();
+        DrawRectSolid(0, 0, float(m_width), float(m_height), { 0.0f, 0.0f, 0.0f, 0.82f });
+
+        float padX = float(m_width) * 0.06f;
+        float padY = float(m_height) * 0.05f;
+        float panW = float(m_width) - padX * 2.0f;
+        float panH = float(m_height) - padY * 2.0f;
+
+        DrawRoundedRect(padX, padY, panW, panH, 18.0f * S, COL_BG_DARK, COL_CYAN);
+
+        const char* title = Tr("📁 Seleccionar Carpeta", "📁 Select Folder");
+        if (m_folderPickerAction == 1)      title = Tr("📁 Exportar Partida — Elige Carpeta Destino", "📁 Export Save — Choose Destination Folder");
+        else if (m_folderPickerAction == 2) title = Tr("📥 Importar Partida — Elige Carpeta de Partida", "📥 Import Save — Choose Save Folder");
+        else if (m_folderPickerAction == 3) title = Tr("💾 Crear Respaldo — Elige Carpeta Destino", "💾 Create Backup — Choose Destination Folder");
+
+        DrawText(padX + 24.0f * S, padY + 14.0f * S, title, 21.0f * S, COL_WHITE);
+
+        // Truncate path from the left if long
+        std::string curPathDisplay = m_folderPickerDir;
+        if (curPathDisplay.size() > 74) {
+            curPathDisplay = "..." + curPathDisplay.substr(curPathDisplay.size() - 71);
+        }
+        DrawText(padX + 24.0f * S, padY + 46.0f * S, curPathDisplay.c_str(), 13.5f * S, COL_CYAN);
+
+        // Close [✕]
+        float closeS = 40.0f * S;
+        float closeX = padX + panW - closeS - 18.0f * S;
+        float closeY = padY + 14.0f * S;
+        DrawInteractiveButton(closeX, closeY, closeS, closeS, S, "✕", false, [this]() {
+            m_folderPickerOpen = false;
+            SyncDesktopCursorForModals();
+            StartPortMenu::QueueSound(1);
+        }, 19.0f * S, { 0.38f, 0.14f, 0.18f, 0.95f }, { 0.88f, 0.34f, 0.40f, 1.0f });
+
+        // Quick-jump bar: [↑ Subir] [Descargas] [MH3/saves] [Inicio]
+        float qY = padY + 72.0f * S;
+        float qH = 40.0f * S;
+        float qGap = 10.0f * S;
+        float qW = (panW - 44.0f * S - qGap * 3.0f) / 4.0f;
+
+        DrawInteractiveButton(padX + 22.0f * S + 0.0f * (qW + qGap), qY, qW, qH, S,
+                              Tr("↑ Subir nivel", "↑ Parent Dir"), false, [this]() {
+            std::filesystem::path p(m_folderPickerDir);
+            if (p.has_parent_path() && p.parent_path() != p) {
+                m_folderPickerDir = p.parent_path().string();
+                RefreshFolderPickerEntries();
+                StartPortMenu::QueueSound(3);
+            }
+        }, 14.0f * S);
+
+        DrawInteractiveButton(padX + 22.0f * S + 1.0f * (qW + qGap), qY, qW, qH, S,
+                              Tr("Descargas", "Downloads"), false, [this]() {
+            m_folderPickerDir = GetDefaultSaveDialogDir(1);
+            RefreshFolderPickerEntries();
+            StartPortMenu::QueueSound(3);
+        }, 14.0f * S);
+
+        DrawInteractiveButton(padX + 22.0f * S + 2.0f * (qW + qGap), qY, qW, qH, S,
+                              "MH3 / saves", false, [this]() {
+            m_folderPickerDir = GetDefaultSaveDialogDir(3);
+            RefreshFolderPickerEntries();
+            StartPortMenu::QueueSound(3);
+        }, 14.0f * S);
+
+        DrawInteractiveButton(padX + 22.0f * S + 3.0f * (qW + qGap), qY, qW, qH, S,
+                              Tr("Inicio", "Home"), false, [this]() {
+#if defined(__ANDROID__)
+            m_folderPickerDir = "/storage/emulated/0";
+#elif defined(_WIN32)
+            const char* h = std::getenv("USERPROFILE");
+            m_folderPickerDir = (h && *h) ? h : "C:\\";
+#else
+            const char* h = std::getenv("HOME");
+            m_folderPickerDir = (h && *h) ? h : "/";
+#endif
+            RefreshFolderPickerEntries();
+            StartPortMenu::QueueSound(3);
+        }, 14.0f * S);
+
+        // Bottom action bar: [✕ Cancelar] [✓ Seleccionar esta carpeta]
+        float bBarH = 50.0f * S;
+        float bBarY = padY + panH - bBarH - 16.0f * S;
+        float bGap = 14.0f * S;
+        float bCancelW = (panW - 44.0f * S - bGap) * 0.34f;
+        float bConfirmW = (panW - 44.0f * S - bGap) * 0.66f;
+
+        DrawInteractiveButton(padX + 22.0f * S, bBarY, bCancelW, bBarH, S,
+                              Tr("✕ Cancelar", "✕ Cancel"), false, [this]() {
+            m_folderPickerOpen = false;
+            SyncDesktopCursorForModals();
+            StartPortMenu::QueueSound(1);
+        }, 15.5f * S, { 0.36f, 0.13f, 0.17f, 0.95f }, { 0.86f, 0.34f, 0.40f, 1.0f });
+
+        const bool curHasSave = LooksLikeSaveFolder(std::filesystem::path(m_folderPickerDir));
+        const char* confirmLabel = (m_folderPickerAction == 2 && curHasSave)
+            ? Tr("✓ Importar desde esta carpeta (★ Partida detectada)", "✓ Import from this folder (★ Save detected)")
+            : Tr("✓ Seleccionar esta carpeta", "✓ Use This Folder");
+        DrawInteractiveButton(padX + 22.0f * S + bCancelW + bGap, bBarY, bConfirmW, bBarH, S,
+                              confirmLabel, false, [this]() {
+            const int act = m_folderPickerAction;
+            const std::filesystem::path chosen(m_folderPickerDir);
+            m_folderPickerOpen = false;
+            ExecuteSaveActionWithDir(act, chosen);
+            SyncDesktopCursorForModals();
+        }, 15.5f * S, { 0.08f, 0.38f, 0.30f, 0.96f }, { 0.30f, 0.88f, 0.62f, 1.0f });
+
+        // Scrollable Directory List
+        float listTop = qY + qH + 12.0f * S;
+        float listBottom = bBarY - 12.0f * S;
+        float listH = std::max(60.0f * S, listBottom - listTop);
+        float listX = padX + 22.0f * S;
+        float listW = panW - 44.0f * S - 14.0f * S;
+
+        m_scrollAreaX = padX;
+        m_scrollAreaY = listTop;
+        m_scrollAreaW = panW;
+        m_scrollAreaH = listH;
+
+        float itemH = 48.0f * S;
+        float itemGap = 6.0f * S;
+        float totalH = float(m_folderPickerEntries.size()) * (itemH + itemGap);
+        m_folderPickerMaxScrollY = std::max(0.0f, totalH - listH + 8.0f * S);
+        m_folderPickerScrollY = std::clamp(m_folderPickerScrollY, 0.0f, m_folderPickerMaxScrollY);
+
+        SetScissorClip(padX + 6.0f * S, listTop, panW - 12.0f * S, listH);
+
+        if (m_folderPickerEntries.empty()) {
+            DrawText(listX + 12.0f * S, listTop + 16.0f * S,
+                     Tr("(Sin subcarpetas aquí — pulsa 'Seleccionar esta carpeta')",
+                        "(No subfolders here — press 'Use This Folder')"),
+                     15.0f * S, COL_MUTED);
+        } else {
+            for (int i = 0; i < int(m_folderPickerEntries.size()); ++i) {
+                float iy = listTop - m_folderPickerScrollY + float(i) * (itemH + itemGap);
+                if (iy + itemH < listTop || iy > listBottom) continue;
+
+                const auto& fe = m_folderPickerEntries[i];
+                const bool sel = (i == m_folderPickerCursor);
+                Color fill = sel ? Color{ 0.12f, 0.30f, 0.42f, 0.96f } : Color{ 0.035f, 0.11f, 0.16f, 0.92f };
+                Color border = sel ? COL_CYAN : (fe.isSaveDir ? Color{ 0.30f, 0.86f, 0.62f, 0.90f } : COL_PANEL_BORDER);
+                DrawRoundedRect(listX, iy, listW, itemH, 9.0f * S, fill, border);
+
+                std::string label = "📁  " + fe.name;
+                DrawText(listX + 14.0f * S, iy + 13.0f * S, label.c_str(), 15.5f * S, COL_WHITE);
+                if (fe.isSaveDir) {
+                    DrawText(listX + listW - 150.0f * S, iy + 14.0f * S,
+                             Tr("★ Partida", "★ Save Data"), 13.5f * S, { 0.35f, 0.95f, 0.65f, 1.0f });
+                }
+
+                std::string nextPath = fe.fullPath;
+                RegisterHitZone(listX, iy, listW, itemH, [this, i, nextPath]() {
+                    m_folderPickerCursor = i;
+                    m_folderPickerDir = nextPath;
+                    RefreshFolderPickerEntries();
+                    StartPortMenu::QueueSound(3);
+                });
+            }
+        }
+        ClearScissorClip();
+
+        if (m_folderPickerMaxScrollY > 1.0f) {
+            float sbX = padX + panW - 16.0f * S;
+            float sbW = 6.0f * S;
+            DrawRoundedRect(sbX, listTop, sbW, listH, sbW * 0.5f,
+                            { 0.02f, 0.07f, 0.10f, 0.80f }, { 0.08f, 0.25f, 0.32f, 0.60f });
+            float thumbRatio = std::clamp(listH / (listH + m_folderPickerMaxScrollY), 0.15f, 0.90f);
+            float thumbH = listH * thumbRatio;
+            float scrollNorm = std::clamp(m_folderPickerScrollY / m_folderPickerMaxScrollY, 0.0f, 1.0f);
+            float thumbY = listTop + scrollNorm * (listH - thumbH);
+            DrawRoundedRect(sbX, thumbY, sbW, thumbH, sbW * 0.5f, COL_CYAN, COL_CYAN);
+        }
+
+        // Gamepad & Keyboard navigation inside In-App Folder Picker
+        static bool lastUp = false, lastDown = false, lastA = false, lastB = false, lastConfirm = false;
+        bool up = false, down = false, a = false, b = false, confirmDir = false;
+        int nKeys = 0;
+        const bool* keys = SDL_GetKeyboardState(&nKeys);
+        if (keys && nKeys > SDL_SCANCODE_ESCAPE) {
+            if (keys[SDL_SCANCODE_UP]) up = true;
+            if (keys[SDL_SCANCODE_DOWN]) down = true;
+            if (keys[SDL_SCANCODE_RETURN]) a = true;
+            if (keys[SDL_SCANCODE_SPACE]) confirmDir = true;
+            if (keys[SDL_SCANCODE_ESCAPE] || keys[SDL_SCANCODE_BACKSPACE]) b = true;
+        }
+        const bool xboxLayout = (Gamepad_GetLayout() == 1);
+        const SDL_GamepadButton acceptBtn = xboxLayout ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST;
+        const SDL_GamepadButton cancelBtn = xboxLayout ? SDL_GAMEPAD_BUTTON_EAST  : SDL_GAMEPAD_BUTTON_SOUTH;
+        int gpCount = 0;
+        if (SDL_JoystickID* gps = SDL_GetGamepads(&gpCount)) {
+            for (int i = 0; i < gpCount; ++i) {
+                if (SDL_Gamepad* pad = SDL_GetGamepadFromID(gps[i])) {
+                    if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP)) up = true;
+                    if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) down = true;
+                    if (SDL_GetGamepadButton(pad, acceptBtn)) a = true;
+                    if (SDL_GetGamepadButton(pad, cancelBtn)) b = true;
+                    if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START) ||
+                        SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST)) confirmDir = true;
+                    break;
+                }
+            }
+            SDL_free(gps);
+        }
+
+        if (NowMs() >= m_modalOpenedAtMs + 260) {
+            const int n = int(m_folderPickerEntries.size());
+            if (down && !lastDown && n > 0) {
+                m_folderPickerCursor = (m_folderPickerCursor + 1) % n;
+                float targetY = float(m_folderPickerCursor) * (itemH + itemGap);
+                if (targetY + itemH > m_folderPickerScrollY + listH)
+                    m_folderPickerScrollY = std::clamp(targetY + itemH - listH, 0.0f, m_folderPickerMaxScrollY);
+                StartPortMenu::QueueSound(3);
+            } else if (up && !lastUp && n > 0) {
+                m_folderPickerCursor = (m_folderPickerCursor + n - 1) % n;
+                float targetY = float(m_folderPickerCursor) * (itemH + itemGap);
+                if (targetY < m_folderPickerScrollY)
+                    m_folderPickerScrollY = std::clamp(targetY, 0.0f, m_folderPickerMaxScrollY);
+                StartPortMenu::QueueSound(3);
+            } else if (a && !lastA && n > 0 && m_folderPickerCursor >= 0 && m_folderPickerCursor < n) {
+                m_folderPickerDir = m_folderPickerEntries[m_folderPickerCursor].fullPath;
+                RefreshFolderPickerEntries();
+                StartPortMenu::QueueSound(3);
+            } else if (confirmDir && !lastConfirm) {
+                const int act = m_folderPickerAction;
+                const std::filesystem::path chosen(m_folderPickerDir);
+                m_folderPickerOpen = false;
+                ExecuteSaveActionWithDir(act, chosen);
+                SyncDesktopCursorForModals();
+            } else if (b && !lastB) {
+                m_folderPickerOpen = false;
+                SyncDesktopCursorForModals();
+                StartPortMenu::QueueSound(1);
+            }
+        }
+        lastUp = up; lastDown = down; lastA = a; lastB = b; lastConfirm = confirmDir;
     }
 
     // -------------------------------------------------------------
@@ -4441,9 +6235,11 @@ private:
                 m_gamepadMapScrollY = std::clamp(m_gamepadMapScrollY - stepDy, 0.0f, m_gamepadMapMaxScrollY);
             } else if (m_keyboardMappingOpen) {
                 m_keyboardMapScrollY = std::clamp(m_keyboardMapScrollY - stepDy, 0.0f, m_keyboardMapMaxScrollY);
+            } else if (m_folderPickerOpen) {
+                m_folderPickerScrollY = std::clamp(m_folderPickerScrollY - stepDy, 0.0f, m_folderPickerMaxScrollY);
             } else if (m_skinEditMode && m_pngPickerOpen) {
                 m_pngPickerScrollY = std::clamp(m_pngPickerScrollY - stepDy, 0.0f, m_pngPickerMaxScrollY);
-            } else if (m_menuOpen) {
+            } else if (m_menuOpen || m_achievementsModalOpen) {
                 m_menuScrollY = std::clamp(m_menuScrollY - stepDy, 0.0f, m_menuMaxScrollY);
             }
         }
@@ -4660,8 +6456,8 @@ private:
         std::string gfxPath = dir + "/MH3UI.graphics";
 
         std::ifstream in(gfxPath);
-        int msaa = 1, vsync = 1, resIdx = 0, fpsLimit = 60, aspect = 0, showFps = 1, fullscreen = 0;
-        int skipEfb = 1, asyncShd = 1, bloomLvl = 2;
+        int msaa = 1, vsync = 1, resIdx = 0, fpsLimit = 30, aspect = 2, showFps = 1, fullscreen = 0;
+        int skipEfb = 1, asyncShd = 1, bloomLvl = 0;
         if (in >> msaa >> vsync >> resIdx >> fpsLimit >> aspect >> showFps) {
             if (in >> fullscreen) {
                 m_fullscreen = (fullscreen != 0);
@@ -4686,19 +6482,19 @@ private:
             if (fpsLimit == 30 || fpsLimit == 60 || fpsLimit == 90 || fpsLimit == 120) {
                 m_fpsLimit = fpsLimit;
             } else {
-                m_fpsLimit = 60;
+                m_fpsLimit = 30;
             }
             m_showFpsHud = (showFps != 0);
         } else {
             m_vsync = true;
-            m_resolutionIndex = 0; // 0: Original Wii by default!
-            m_aspectIndex = 0;      // 0: 16:9 Panorámica by default!
-            m_fpsLimit = 60;
-            m_showFpsHud = true;
+            m_resolutionIndex = 0; // 0: Original Wii (1x) by default
+            m_aspectIndex = 2;     // 2: 4:3 by default
+            m_fpsLimit = 30;       // 30 FPS by default
+            m_showFpsHud = true;   // FPS counter ON by default
             m_fullscreen = false;
             m_skipEfbCpu = true;
             m_asyncShaders = true;
-            m_bloomLevel = 2; // 2: Original (Wii) by default!
+            m_bloomLevel = 0;      // 0: Desactivado by default
         }
 
         SetSkipEfbAccessFromCpu(m_skipEfbCpu);
@@ -4848,14 +6644,22 @@ private:
         if (choice < 0 || choice > 4) return;
         m_langChoice = choice;
 
+        // Keep the port settings menu language synced with Spanish vs non-Spanish choice
+        m_menuLang = (choice == 0) ? 0 : 1;
+        SaveMenuLanguage();
+        m_saveStatusMsg = (m_menuLang == 1)
+            ? "Ready to export or import save files."
+            : "Listo para exportar o importar partidas guardadas.";
+        m_onlineStatusMsg = (m_onlineMode == 0)
+            ? ((m_menuLang == 1) ? "Offline mode. Play in Moga Village." : "Modo desconectado. Juega en la Aldea de Moga.")
+            : ((m_menuLang == 1) ? "Official mh3sp.com community server enabled." : "Servidor oficial de la comunidad mh3sp.com activado.");
+
         const char* codes[] = { "es", "en", "fr", "de", "it" };
         const uint8_t sysLangs[] = { 4, 1, 3, 2, 5 };
         const uint8_t gameLangs[] = { 5, 1, 2, 3, 4 };
-        const char* suffixes[] = { "spa", "eng", "fre", "ger", "ita" };
 
         uint8_t sys = sysLangs[choice];
         uint8_t gameL = gameLangs[choice];
-        const char* sfx = suffixes[choice];
 
         SetLanguageSetting(sys);
 #if defined(_WIN32)
@@ -4872,35 +6676,9 @@ private:
             Memory::Write8(0x8065AA69, gameL);
         }
 
-        try {
-            std::string path = std::string("00/data00_") + sfx + ".bin";
-            const auto bytes = GameDiscImage().ReadFile(path);
-            if (!bytes.empty()) {
-                if (Memory::Contains(0x90F49000, bytes.size())) {
-                    std::memcpy(Memory::GetPointer(0x90F49000, bytes.size()), bytes.data(), bytes.size());
-                }
-                if (Memory::Contains(0x80796FAC, 4)) {
-                    uint32_t tableArray = Memory::Read32(0x80796FAC);
-                    if (tableArray && Memory::Contains(tableArray, 4)) {
-                        uint32_t table0 = Memory::Read32(tableArray);
-                        if (table0 && Memory::Contains(table0, bytes.size())) {
-                            std::memcpy(Memory::GetPointer(table0, bytes.size()), bytes.data(), bytes.size());
-                        }
-                    }
-                }
-            }
-        } catch (const std::exception& e) {
-            LOGE("ApplyLanguageHotSwap exception: %s", e.what());
-        } catch (...) {
-            LOGE("ApplyLanguageHotSwap unknown exception");
-        }
-
-        for (const char* prefix : { "00/data10_", "00/data11_", "00/data20_" }) {
-            try {
-                std::string p = std::string(prefix) + sfx + ".bin";
-                (void)GameDiscImage().ReadFile(p);
-            } catch (...) {}
-        }
+        // Queue game-thread reload + all 4 Capcom relocators (func_808C785C/A48/B0C/DCC)
+        // so all in-game menus, items, monsters, skills & dialogues switch instantaneously!
+        StartPortMenu::RequestLanguageHotSwap(choice);
 
         LOGI("Applied Language Hot-Swap: %s (sys=%u, game=%u)", codes[choice], sys, gameL);
     }
@@ -5022,21 +6800,21 @@ private:
             return;
         }
 
-        // Tab order in UI: [Head(4), Chest(0), Arms(1), Waist(2), Legs(3)]
-        static constexpr int kTabOrder[5] = { 4, 0, 1, 2, 3 };
+        // Tab order in UI: [Head(4), Chest(0), Arms(1), Waist(2), Legs(3), Skins(5)]
+        static constexpr int kTabOrder[6] = { 4, 0, 1, 2, 3, 5 };
         int tabIdx = 0;
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 6; ++i) {
             if (kTabOrder[i] == m_layeredTab) { tabIdx = i; break; }
         }
 
         if ((left && !lastLeft) || (lb && !lastL)) {
-            tabIdx = (tabIdx + 4) % 5;
+            tabIdx = (tabIdx + 5) % 6;
             m_layeredTab = kTabOrder[tabIdx];
             m_layeredCursor = 0;
             m_layeredScrollY = 0.0f;
             m_layeredCacheSlot = -1;
         } else if ((right && !lastRight) || (rb && !lastR)) {
-            tabIdx = (tabIdx + 1) % 5;
+            tabIdx = (tabIdx + 1) % 6;
             m_layeredTab = kTabOrder[tabIdx];
             m_layeredCursor = 0;
             m_layeredScrollY = 0.0f;
@@ -5058,7 +6836,13 @@ private:
                 m_layeredScrollY = std::clamp(itemTop + itemH - listH, 0.0f, m_layeredMaxScrollY);
             }
         } else if (a && !lastA && totalItems > 0) {
-            if (m_layeredCursor == 0) {
+            if (m_layeredTab == 5) {
+                if (m_layeredCursor == 0) {
+                    LayeredArmor::SetCustomSkin("");
+                } else if (m_layeredCursor - 1 < int(m_customSkinsCache.size())) {
+                    LayeredArmor::SetCustomSkin(m_customSkinsCache[m_layeredCursor - 1].id);
+                }
+            } else if (m_layeredCursor == 0) {
                 LayeredArmor::SetLayeredId(m_layeredTab, 0);
             } else if (m_layeredCursor - 1 < int(m_layeredCache.size())) {
                 LayeredArmor::SetLayeredId(m_layeredTab, m_layeredCache[m_layeredCursor - 1].id);
@@ -5102,17 +6886,27 @@ private:
         }
         if (!isOpen) return;
 
-        // Refresh crafted armor list for the active slot
+        // Refresh crafted armor list or custom .glb skins list for the active tab
         if (m_layeredCacheSlot != m_layeredTab) {
-            m_layeredCache = LayeredArmor::GetCraftedArmorsForSlot(m_layeredTab);
             m_layeredCacheSlot = m_layeredTab;
-            // Highlight currently active layered armor if any
-            const uint16_t curId = LayeredArmor::GetLayeredId(m_layeredTab);
             m_layeredCursor = 0;
-            for (int i = 0; i < int(m_layeredCache.size()); ++i) {
-                if (m_layeredCache[i].id == curId) {
-                    m_layeredCursor = i + 1;
-                    break;
+            if (m_layeredTab == 5) {
+                m_customSkinsCache = CustomSkins::ListAvailableSkins();
+                const std::string curSkin = LayeredArmor::GetCustomSkin();
+                for (int i = 0; i < int(m_customSkinsCache.size()); ++i) {
+                    if (m_customSkinsCache[i].id == curSkin) {
+                        m_layeredCursor = i + 1;
+                        break;
+                    }
+                }
+            } else {
+                m_layeredCache = LayeredArmor::GetCraftedArmorsForSlot(m_layeredTab);
+                const uint16_t curId = LayeredArmor::GetLayeredId(m_layeredTab);
+                for (int i = 0; i < int(m_layeredCache.size()); ++i) {
+                    if (m_layeredCache[i].id == curId) {
+                        m_layeredCursor = i + 1;
+                        break;
+                    }
                 }
             }
         }
@@ -5153,18 +6947,21 @@ private:
                  13.5f * S, { 0.72f, 0.88f, 0.94f, 0.92f });
         curY += 26.0f * S;
 
-        // 5 Slot Tabs: Head(4), Chest(0), Arms(1), Waist(2), Legs(3)
-        static constexpr int kTabSlots[5] = { 4, 0, 1, 2, 3 };
-        const char* tabLabelsEs[5] = { "Casco", "Pecho", "Brazos", "Cintura", "Piernas" };
-        const char* tabLabelsEn[5] = { "Head",  "Chest", "Arms",   "Waist",   "Legs" };
-        const float tabGap = 6.0f * S;
-        const float tabW = (innerW - tabGap * 4.0f) / 5.0f;
+        // 6 Slot Tabs: Head(4), Chest(0), Arms(1), Waist(2), Legs(3), Skins(5)
+        static constexpr int kTabSlots[6] = { 4, 0, 1, 2, 3, 5 };
+        const char* tabLabelsEs[6] = { "Casco", "Pecho", "Brazos", "Cintura", "Piernas", "Skins" };
+        const char* tabLabelsEn[6] = { "Head",  "Chest", "Arms",   "Waist",   "Legs",    "Skins" };
+        const float tabGap = 5.0f * S;
+        const float tabW = (innerW - tabGap * 5.0f) / 6.0f;
         const float tabH = 38.0f * S;
-        for (int i = 0; i < 5; ++i) {
+        const std::string activeSkinId = LayeredArmor::GetCustomSkin();
+        for (int i = 0; i < 6; ++i) {
             const int slot = kTabSlots[i];
             const float tx = innerX + float(i) * (tabW + tabGap);
             const bool active = (m_layeredTab == slot);
-            const bool hasLayered = (LayeredArmor::GetLayeredId(slot) != 0) || (slot == 4 && LayeredArmor::GetHideHelmet());
+            const bool hasLayered = (slot == 5)
+                ? !activeSkinId.empty()
+                : ((LayeredArmor::GetLayeredId(slot) != 0) || (slot == 4 && LayeredArmor::GetHideHelmet()));
             std::string lbl = Tr(tabLabelsEs[i], tabLabelsEn[i]);
             if (hasLayered) lbl += " *";
             DrawInteractiveButton(tx, curY, tabW, tabH, S, lbl.c_str(), active, [this, slot]() {
@@ -5172,16 +6969,26 @@ private:
                 m_layeredCursor = 0;
                 m_layeredScrollY = 0.0f;
                 m_layeredCacheSlot = -1;
-            }, 13.5f * S);
+            }, 12.5f * S);
         }
         curY += tabH + 10.0f * S;
 
         // Real equipped vs Layered status bar
-        const std::string realName = LayeredArmor::GetEquippedArmorName(m_layeredTab);
-        const uint16_t activeLayeredId = LayeredArmor::GetLayeredId(m_layeredTab);
+        const bool isSkinsTab = (m_layeredTab == 5);
+        const std::string realName = isSkinsTab ? std::string() : LayeredArmor::GetEquippedArmorName(m_layeredTab);
+        const uint16_t activeLayeredId = isSkinsTab ? 0 : LayeredArmor::GetLayeredId(m_layeredTab);
         const bool hideHelm = LayeredArmor::GetHideHelmet();
         std::string activeLayeredName;
-        if (m_layeredTab == 4 && hideHelm) {
+        if (isSkinsTab) {
+            if (!activeSkinId.empty()) {
+                activeLayeredName = activeSkinId;
+                for (const auto& se : m_customSkinsCache) {
+                    if (se.id == activeSkinId) { activeLayeredName = se.displayName; break; }
+                }
+            } else {
+                activeLayeredName = Tr("Ninguna (Usar armadura)", "None (Use armor)");
+            }
+        } else if (m_layeredTab == 4 && hideHelm) {
             activeLayeredName = Tr("[Casco Oculto]", "[Helmet Hidden]");
         } else if (activeLayeredId != 0) {
             char tmp[128];
@@ -5196,12 +7003,19 @@ private:
         const float infoH = 48.0f * S;
         DrawRoundedRect(innerX, curY, innerW, infoH, 10.0f * S,
                         { 0.015f, 0.050f, 0.080f, 0.90f }, { 0.14f, 0.44f, 0.56f, 0.75f });
-        char line1[160], line2[160];
-        std::snprintf(line1, sizeof(line1), Tr("Equipada real: %s", "Real equipped: %s"),
-                      realName.empty() ? Tr("Sin armadura", "None") : realName.c_str());
-        std::snprintf(line2, sizeof(line2), Tr("Apariencia actual: %s", "Layered look: %s"),
-                      activeLayeredName.c_str());
-        DrawText(innerX + 12.0f * S, curY + 6.0f * S, line1, 13.5f * S, { 0.78f, 0.88f, 0.92f, 1.0f });
+        char line1[200], line2[200];
+        if (isSkinsTab) {
+            std::snprintf(line1, sizeof(line1), Tr("Carpeta .glb: %s", ".glb folder: %s"),
+                          CustomSkins::GetSkinsDirectory().c_str());
+            std::snprintf(line2, sizeof(line2), Tr("Skin activa: %s", "Active skin: %s"),
+                          activeLayeredName.c_str());
+        } else {
+            std::snprintf(line1, sizeof(line1), Tr("Equipada real: %s", "Real equipped: %s"),
+                          realName.empty() ? Tr("Sin armadura", "None") : realName.c_str());
+            std::snprintf(line2, sizeof(line2), Tr("Apariencia actual: %s", "Layered look: %s"),
+                          activeLayeredName.c_str());
+        }
+        DrawText(innerX + 12.0f * S, curY + 6.0f * S, line1, 13.0f * S, { 0.78f, 0.88f, 0.92f, 1.0f });
         DrawText(innerX + 12.0f * S, curY + 25.0f * S, line2, 14.0f * S, { 1.0f, 0.88f, 0.38f, 1.0f });
         curY += infoH + 10.0f * S;
 
@@ -5211,7 +7025,7 @@ private:
         const float listTop = curY;
         const float listH = std::max(80.0f * S, footerY - listTop - 10.0f * S);
 
-        const int totalItems = 1 + int(m_layeredCache.size()); // index 0 = None/Original
+        const int totalItems = 1 + int(isSkinsTab ? m_customSkinsCache.size() : m_layeredCache.size());
         const float rowH = 44.0f * S;
         const float rowGap = 6.0f * S;
         const float rowStride = rowH + rowGap;
@@ -5227,7 +7041,7 @@ private:
 
         PollLayeredArmorInput(totalItems, rowStride, listH, justOpened);
 
-        // Scrollable crafted armor list
+        // Scrollable crafted armor or custom .glb skins list
         SetScissorClip(innerX, listTop, innerW, listH);
         for (int i = 0; i < totalItems; ++i) {
             const float ry = listTop + float(i) * rowStride - m_layeredScrollY;
@@ -5237,8 +7051,19 @@ private:
             bool isEquippedLayered = false;
             std::string label;
             uint16_t targetId = 0;
+            std::string targetSkinId;
 
-            if (i == 0) {
+            if (isSkinsTab) {
+                if (i == 0) {
+                    label = Tr("Sin Skin (Armadura normal)", "None (Normal Armor)");
+                    isEquippedLayered = activeSkinId.empty();
+                } else {
+                    const auto& sk = m_customSkinsCache[i - 1];
+                    label = sk.displayName + "  (.glb)";
+                    isEquippedLayered = (activeSkinId == sk.id);
+                    targetSkinId = sk.id;
+                }
+            } else if (i == 0) {
                 label = Tr("Sin superposición (Original)", "None (Original Armor)");
                 isEquippedLayered = (activeLayeredId == 0 && !(m_layeredTab == 4 && hideHelm));
                 targetId = 0;
@@ -5270,14 +7095,23 @@ private:
 
             const int rowIndex = i;
             const int slot = m_layeredTab;
-            RegisterHitZone(innerX, ry, innerW, rowH, [this, rowIndex, slot, targetId]() {
+            RegisterHitZone(innerX, ry, innerW, rowH, [this, rowIndex, slot, targetId, targetSkinId]() {
                 m_layeredCursor = rowIndex;
-                LayeredArmor::SetLayeredId(slot, targetId);
+                if (slot == 5) {
+                    LayeredArmor::SetCustomSkin(targetSkinId);
+                } else {
+                    LayeredArmor::SetLayeredId(slot, targetId);
+                }
             });
         }
         ClearScissorClip();
 
-        if (m_layeredCache.empty()) {
+        if (isSkinsTab && m_customSkinsCache.empty()) {
+            DrawText(innerX + 14.0f * S, listTop + rowStride + 10.0f * S,
+                     Tr("Coloca archivos .glb en mods/skins/ para usar personajes personalizados.",
+                        "Place .glb files inside mods/skins/ to use custom character skins."),
+                     14.0f * S, { 0.72f, 0.82f, 0.88f, 0.90f });
+        } else if (!isSkinsTab && m_layeredCache.empty()) {
             DrawText(innerX + 14.0f * S, listTop + rowStride + 10.0f * S,
                      Tr("Forja armaduras en la herrería para desbloquear su apariencia aquí.",
                         "Craft armor at the Smithy to unlock its layered look here."),
@@ -5418,6 +7252,1013 @@ private:
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Native-Integrated Start Menu "Opcs." Tab & "Gráficos" Submenu (MH3 Style)
+    // -------------------------------------------------------------------------
+    void DrawMh3GreekKeyFrame(float x, float y, float w, float h, float S) {
+        const float b = std::max(5.0f, 8.5f * S); // border band thickness
+        const Color colOutline = { 0.05f, 0.035f, 0.025f, 0.98f };
+        const Color colBandBg  = { 0.16f, 0.11f,  0.075f, 0.98f };
+        const Color colFret    = { 0.56f, 0.45f,  0.30f,  0.96f };
+        const Color colFretHi  = { 0.72f, 0.60f,  0.42f,  0.95f };
+        const Color colWoodTop = { 0.175f, 0.125f, 0.075f, 0.97f };
+        const Color colWoodBot = { 0.125f, 0.088f, 0.052f, 0.97f };
+
+        // Subtle drop shadow behind the whole panel
+        DrawRectSolid(x + 3.0f * S, y + 4.0f * S, w, h, { 0.0f, 0.0f, 0.0f, 0.46f });
+        // Outer dark outline
+        DrawRectSolid(x - 1.5f * S, y - 1.5f * S, w + 3.0f * S, h + 3.0f * S, colOutline);
+        // Border band background
+        DrawRectSolid(x, y, w, h, colBandBg);
+        // Inner wood panel with subtle vertical gradient
+        DrawQuadGradV(x + b, y + b, std::max(1.0f, w - 2.0f * b), std::max(1.0f, h - 2.0f * b), colWoodTop, colWoodBot);
+        // Crisp inner hairline framing the wood interior
+        DrawRectSolid(x + b - 1.2f * S, y + b - 1.2f * S, w - 2.0f * b + 2.4f * S, 1.2f * S, colOutline);
+        DrawRectSolid(x + b - 1.2f * S, y + h - b,        w - 2.0f * b + 2.4f * S, 1.2f * S, colOutline);
+        DrawRectSolid(x + b - 1.2f * S, y + b,            1.2f * S, h - 2.0f * b, colOutline);
+        DrawRectSolid(x + w - b,        y + b,            1.2f * S, h - 2.0f * b, colOutline);
+
+        // Repeating Greek-key / meander fret tiles along top & bottom edges
+        const float step = std::max(8.0f, 14.0f * S);
+        const float t = std::max(1.4f, 2.0f * S);
+        auto drawHorizFret = [&](float fy) {
+            SetScissorClip(x + b, fy, std::max(0.0f, w - 2.0f * b), b);
+            for (float fx = x + b; fx < x + w - b; fx += step) {
+                DrawRectSolid(fx + t * 0.5f, fy + t * 0.6f, step - t * 1.4f, t, colFretHi);
+                DrawRectSolid(fx + t * 0.5f, fy + t * 0.6f, t, b - t * 1.4f, colFret);
+                DrawRectSolid(fx + t * 0.5f, fy + b - t * 1.6f, step * 0.52f, t, colFret);
+                DrawRectSolid(fx + step - t * 1.8f, fy + t * 0.6f, t, b - t * 2.2f, colFret);
+            }
+            ClearScissorClip();
+        };
+        drawHorizFret(y);
+        drawHorizFret(y + h - b);
+
+        // Repeating Greek-key fret tiles along left & right edges
+        auto drawVertFret = [&](float fx) {
+            SetScissorClip(fx, y + b, b, std::max(0.0f, h - 2.0f * b));
+            for (float fy = y + b; fy < y + h - b; fy += step) {
+                DrawRectSolid(fx + t * 0.6f, fy + t * 0.5f, b - t * 1.4f, t, colFretHi);
+                DrawRectSolid(fx + t * 0.6f, fy + t * 0.5f, t, step - t * 1.4f, colFret);
+                DrawRectSolid(fx + b - t * 1.6f, fy + t * 0.5f, t, step * 0.52f, colFret);
+                DrawRectSolid(fx + t * 0.6f, fy + step - t * 1.8f, b - t * 2.2f, t, colFret);
+            }
+            ClearScissorClip();
+        };
+        drawVertFret(x);
+        drawVertFret(x + w - b);
+
+        // Classic protruding MH3 corner finials (top-left, top-right, bottom-left, bottom-right)
+        const float cs = b + 2.5f * S;
+        auto drawCorner = [&](float cx, float cy) {
+            DrawRectSolid(cx - 1.5f * S, cy - 1.5f * S, cs + 3.0f * S, cs + 3.0f * S, colOutline);
+            DrawRectSolid(cx, cy, cs, cs, colFret);
+            DrawRectSolid(cx + t, cy + t, cs - 2.0f * t, cs - 2.0f * t, colBandBg);
+            DrawRectSolid(cx + t * 1.8f, cy + t * 1.8f, cs - 3.6f * t, cs - 3.6f * t, colFretHi);
+        };
+        drawCorner(x - 2.5f * S, y - 2.5f * S);
+        drawCorner(x + w - cs + 2.5f * S, y - 2.5f * S);
+        drawCorner(x - 2.5f * S, y + h - cs + 2.5f * S);
+        drawCorner(x + w - cs + 2.5f * S, y + h - cs + 2.5f * S);
+    }
+
+    void DrawMh3DescBox(float x, float y, float w, float h, float S,
+                        const char* line1, const char* line2) {
+        const Color colOutline = { 0.03f, 0.04f, 0.03f, 0.98f };
+        const Color colGold    = { 0.66f, 0.58f, 0.36f, 0.96f };
+        const Color colGoldHi  = { 0.84f, 0.76f, 0.50f, 0.98f };
+        const Color colGreenT  = { 0.035f, 0.095f, 0.055f, 0.96f };
+        const Color colGreenB  = { 0.055f, 0.135f, 0.080f, 0.96f };
+
+        DrawRectSolid(x + 2.5f * S, y + 3.0f * S, w, h, { 0.0f, 0.0f, 0.0f, 0.45f });
+        DrawRectSolid(x - 1.5f * S, y - 1.5f * S, w + 3.0f * S, h + 3.0f * S, colOutline);
+        DrawRectSolid(x, y, w, h, colGold);
+        DrawRectSolid(x + 2.0f * S, y + 2.0f * S, w - 4.0f * S, h - 4.0f * S, colOutline);
+        DrawQuadGradV(x + 3.5f * S, y + 3.5f * S, w - 7.0f * S, h - 7.0f * S, colGreenT, colGreenB);
+
+        // Ornate corner accents matching MH3's dark-green description box
+        const float cs = 6.0f * S;
+        DrawDiamondClasp(x + 2.0f * S,     y + 2.0f * S,     cs * 0.55f, cs * 0.55f, colGoldHi, colOutline);
+        DrawDiamondClasp(x + w - 2.0f * S, y + 2.0f * S,     cs * 0.55f, cs * 0.55f, colGoldHi, colOutline);
+        DrawDiamondClasp(x + 2.0f * S,     y + h - 2.0f * S, cs * 0.55f, cs * 0.55f, colGoldHi, colOutline);
+        DrawDiamondClasp(x + w - 2.0f * S, y + h - 2.0f * S, cs * 0.55f, cs * 0.55f, colGoldHi, colOutline);
+
+        const float fs = std::clamp(13.5f * S, 11.0f, 28.0f);
+        const float tx = x + 16.0f * S;
+        const float ty1 = y + 16.0f * S;
+        const float ty2 = ty1 + fs * 1.48f;
+        const Color txtCol = { 0.96f, 0.95f, 0.90f, 1.0f };
+        const Color shCol  = { 0.02f, 0.04f, 0.02f, 0.95f };
+
+        if (line1 && *line1) {
+            DrawText(tx + 1.2f * S, ty1 + 1.2f * S, line1, fs, shCol);
+            DrawText(tx,            ty1,            line1, fs, txtCol);
+        }
+        if (line2 && *line2) {
+            DrawText(tx + 1.2f * S, ty2 + 1.2f * S, line2, fs, shCol);
+            DrawText(tx,            ty2,            line2, fs, txtCol);
+        }
+    }
+
+    void DrawMh3StartTab(float x, float y, float w, float h, float S, const char* label, bool active) {
+        const Color colOutline = { 0.05f, 0.035f, 0.025f, 0.98f };
+        if (active) {
+            // Iconic raised stepped MH3 active tab (warm reddish-brown clay matching "Info")
+            const float lift = 4.5f * S;
+            const float stepW = 6.0f * S;
+            const float ty = y - lift;
+            const float th = h + lift + 4.0f * S;
+            // Stepped top crown
+            DrawRectSolid(x + stepW - 1.5f * S, ty - 1.5f * S, w - 2.0f * stepW + 3.0f * S, 6.0f * S, colOutline);
+            DrawRectSolid(x - 1.5f * S, ty + 3.0f * S, w + 3.0f * S, th - 3.0f * S, colOutline);
+            DrawQuadGradV(x + stepW, ty, w - 2.0f * stepW, 6.0f * S,
+                          { 0.50f, 0.34f, 0.24f, 0.98f }, { 0.43f, 0.28f, 0.19f, 0.98f });
+            DrawQuadGradV(x, ty + 4.0f * S, w, th - 4.0f * S,
+                          { 0.44f, 0.29f, 0.20f, 0.98f }, { 0.35f, 0.22f, 0.14f, 0.98f });
+            const float fs = std::clamp(15.5f * S, 11.5f, 32.0f);
+            const float cy = ty + (h + lift) * 0.50f;
+            DrawText(x + w * 0.5f + 1.4f * S, cy + 1.4f * S, label, fs, { 0.08f, 0.05f, 0.03f, 0.95f }, true);
+            DrawText(x + w * 0.5f,            cy,            label, fs, { 0.96f, 0.89f, 0.66f, 1.00f }, true);
+        } else {
+            // Recessed dark inactive tab (matching "Cazador" when Info is active)
+            DrawRectSolid(x - 1.0f * S, y - 1.0f * S, w + 2.0f * S, h + 1.5f * S, colOutline);
+            DrawQuadGradV(x, y, w, h,
+                          { 0.12f, 0.09f, 0.065f, 0.96f }, { 0.07f, 0.05f, 0.035f, 0.96f });
+            DrawRectSolid(x + 1.0f * S, y + 1.0f * S, w - 2.0f * S, 1.2f * S, { 0.38f, 0.30f, 0.20f, 0.72f });
+            const float fs = std::clamp(14.5f * S, 11.0f, 30.0f);
+            const float cy = y + h * 0.50f;
+            DrawText(x + w * 0.5f + 1.2f * S, cy + 1.2f * S, label, fs, { 0.03f, 0.02f, 0.01f, 0.92f }, true);
+            DrawText(x + w * 0.5f,            cy,            label, fs, { 0.72f, 0.64f, 0.48f, 0.92f }, true);
+        }
+    }
+
+    void DrawMh3MenuRow(float x, float y, float w, float h, float S, const char* label, bool selected) {
+        const Color bgTop = selected ? Color{ 0.30f, 0.21f, 0.10f, 0.96f } : Color{ 0.11f, 0.08f, 0.05f, 0.94f };
+        const Color bgBot = selected ? Color{ 0.22f, 0.14f, 0.06f, 0.96f } : Color{ 0.08f, 0.055f, 0.035f, 0.94f };
+        DrawQuadGradV(x, y, w, h, bgTop, bgBot);
+
+        // Subtle MH3 diagonal stripe texture inside each menu bar
+        SetScissorClip(x + 2.0f * S, y + 2.0f * S, std::max(0.0f, w - 4.0f * S), std::max(0.0f, h - 4.0f * S));
+        const float stripeStep = std::max(7.0f, 11.0f * S);
+        const Color stripeCol = selected ? Color{ 0.42f, 0.30f, 0.14f, 0.28f } : Color{ 0.20f, 0.14f, 0.08f, 0.32f };
+        for (float sx = x - h; sx < x + w + h; sx += stripeStep) {
+            DrawSegment(sx, y + h, sx + h * 0.65f, y, 1.8f * S, stripeCol, stripeCol);
+        }
+        ClearScissorClip();
+
+        if (selected) {
+            // Iconic bright MH3 amber-orange double-bevel selection border with side notches
+            const float bw = std::max(2.0f, 2.8f * S);
+            const Color colOrg = { 0.96f, 0.60f, 0.10f, 1.0f };
+            const Color colHi  = { 1.00f, 0.80f, 0.34f, 0.96f };
+            DrawRectSolid(x, y, w, bw, colOrg);
+            DrawRectSolid(x, y + h - bw, w, bw, colOrg);
+            DrawRectSolid(x, y, bw, h, colOrg);
+            DrawRectSolid(x + w - bw, y, bw, h, colOrg);
+            DrawRectSolid(x + bw, y + bw, w - 2.0f * bw, 1.0f * S, colHi);
+            // Side notches matching MH3's highlight cursor
+            const float nh = h * 0.38f;
+            const float ny = y + (h - nh) * 0.5f;
+            DrawRectSolid(x - 2.8f * S, ny, 3.0f * S, nh, colHi);
+            DrawRectSolid(x + w - 0.2f * S, ny, 3.0f * S, nh, colHi);
+        } else {
+            const Color rim = { 0.30f, 0.23f, 0.15f, 0.85f };
+            DrawRectSolid(x, y, w, 1.2f * S, rim);
+            DrawRectSolid(x, y + h - 1.2f * S, w, 1.2f * S, rim);
+            DrawRectSolid(x, y, 1.2f * S, h, rim);
+            DrawRectSolid(x + w - 1.2f * S, y, 1.2f * S, h, rim);
+        }
+
+        const float fs = std::clamp(15.0f * S, 11.5f, 30.0f);
+        const float tx = x + 12.0f * S;
+        const float ty = y + (h - fs) * 0.45f;
+        const Color txtCol = selected ? Color{ 1.0f, 0.99f, 0.95f, 1.0f } : Color{ 0.86f, 0.83f, 0.76f, 0.92f };
+        DrawText(tx + 1.3f * S, ty + 1.3f * S, label, fs, { 0.04f, 0.03f, 0.02f, 0.95f });
+        DrawText(tx,            ty,            label, fs, txtCol);
+    }
+
+    void DrawMh3GreenArrow(float cx, float cy, float size, bool pointRight) {
+        const Color edge = { 0.04f, 0.05f, 0.03f, 0.98f };
+        const Color fill = { 0.56f, 0.88f, 0.24f, 0.98f };
+        const float dir = pointRight ? 1.0f : -1.0f;
+        const float os = size + 1.8f;
+        AddPlainTri(cx + dir * os * 0.65f, cy, edge,
+                    cx - dir * os * 0.55f, cy - os * 0.68f, edge,
+                    cx - dir * os * 0.55f, cy + os * 0.68f, edge);
+        AddPlainTri(cx + dir * size * 0.55f, cy, fill,
+                    cx - dir * size * 0.45f, cy - size * 0.52f, fill,
+                    cx - dir * size * 0.45f, cy + size * 0.52f, fill);
+    }
+
+    int FpsLimitToIndex(int fps) const {
+        if (fps <= 30) return 0;
+        if (fps <= 60) return 1;
+        if (fps <= 90) return 2;
+        return 3;
+    }
+
+    int OpacityToIndex(float op) const {
+        if (op < 0.375f) return 0;
+        if (op < 0.625f) return 1;
+        if (op < 0.875f) return 2;
+        return 3;
+    }
+
+    void OpenPortAchievementsModal(int returnMode) {
+        m_portReturnMode = returnMode;
+        m_portMenuMode = 0;
+        m_achievementsModalOpen = true;
+        m_menuScrollY = 0.0f;
+        m_modalOpenedAtMs = NowMs();
+        PollSaveAchievements(true);
+        SyncDesktopCursorForModals();
+        PushStartPortMenuContext(0);
+        StartPortMenu::QueueSound(0);
+    }
+
+    void OpenPortGamepadModal(int returnMode) {
+        m_portReturnMode = returnMode;
+        m_portMenuMode = 0;
+        m_gamepadMappingOpen = true;
+        m_listeningAction = -1;
+        m_gamepadMapScrollY = 0.0f;
+        m_modalOpenedAtMs = NowMs();
+        SyncDesktopCursorForModals();
+        PushStartPortMenuContext(0);
+        StartPortMenu::QueueSound(0);
+    }
+
+    void OpenPortKeyboardModal(int returnMode) {
+        m_portReturnMode = returnMode;
+        m_portMenuMode = 0;
+        m_keyboardMappingOpen = true;
+        m_kbListeningAction = -1;
+        m_keyboardMapScrollY = 0.0f;
+        m_modalOpenedAtMs = NowMs();
+        SyncDesktopCursorForModals();
+        PushStartPortMenuContext(0);
+        StartPortMenu::QueueSound(0);
+    }
+
+    void OpenPortSkinEditModal(int returnMode) {
+        m_portReturnMode = returnMode;
+        m_portMenuMode = 0;
+        m_skinEditMode = true;
+        m_pngPickerOpen = false;
+        m_pendingSkins = m_activeSkins;
+        m_selectedSkinSlot.clear();
+        m_skinBannerMsg = Tr("Toca cualquier botón en pantalla para buscar su imagen .PNG",
+                             "Tap any button on screen to browse for its .PNG image");
+        m_modalOpenedAtMs = NowMs();
+        SyncDesktopCursorForModals();
+        PushStartPortMenuContext(0);
+        StartPortMenu::QueueSound(0);
+    }
+
+    void OpenPortTouchEditModal(int returnMode) {
+        m_portReturnMode = returnMode;
+        m_portMenuMode = 0;
+        m_editMode = true;
+        m_selectedButtonIndex = -1;
+        m_modalOpenedAtMs = NowMs();
+        SyncDesktopCursorForModals();
+        PushStartPortMenuContext(0);
+        StartPortMenu::QueueSound(0);
+    }
+
+    void OpenPortHudEditModal(int returnMode) {
+        HudLayout::LoadConfig();
+        m_portReturnMode = returnMode;
+        m_portMenuMode = 0;
+        m_hudEditMode = true;
+        m_hudDragging = false;
+        m_hudDragFingerId = -1;
+        m_modalOpenedAtMs = NowMs();
+        StartPortMenu::RequestCloseMenu();
+        SyncDesktopCursorForModals();
+        PushStartPortMenuContext(0);
+        StartPortMenu::QueueSound(0);
+    }
+
+    void PushStartPortMenuContext(int modeOverride = -1) {
+        StartPortMenu::RenderContext ctx{};
+        ctx.mode            = (modeOverride >= 0) ? modeOverride : m_portMenuMode;
+        ctx.opcsCursor      = m_portMenuCursor;
+        ctx.gfxCursor       = m_portGfxCursor;
+        ctx.sysCursor       = m_portSysCursor;
+        ctx.ctrlCursor      = m_portCtrlCursor;
+        ctx.macroCursor     = m_portMacroCursor;
+        ctx.designCursor    = m_portDesignCursor;
+        ctx.saveCursor      = m_portSaveCursor;
+
+        ctx.resolutionIndex = m_resolutionIndex;
+        ctx.aspectIndex     = m_aspectIndex;
+        ctx.fpsIndex        = FpsLimitToIndex(m_fpsLimit);
+        ctx.vsync           = m_vsync;
+        ctx.showFps         = m_showFpsHud;
+        ctx.hdTextures      = aurora::gfx::texture_replacement::is_enabled();
+        ctx.bloomLevel      = m_bloomLevel;
+
+        ctx.langChoice      = m_langChoice;
+        ctx.damageNumbers   = m_damageNumbersEnabled;
+        ctx.targetCamera    = m_targetCameraEnabled;
+        ctx.drinkWalk       = m_drinkWalkEnabled;
+        ctx.modernBowgun    = m_modernBowgunEnabled;
+        ctx.rumbleLevel     = m_riseRumbleLevel;
+        ctx.wildsHud        = m_wildsHudEnabled;
+        ctx.sysEditing      = (m_portMenuMode == 3 && m_portSysEditing);
+
+        ctx.touchVisible    = m_touchVisible;
+        ctx.opacityIndex    = OpacityToIndex(m_buttonOpacity);
+        ctx.touchSensIndex  = std::clamp(m_cameraSensitivityIndex, 0, 3);
+        ctx.macro1          = m_macro1Enabled;
+        ctx.macro2          = m_macro2Enabled;
+        ctx.macro3          = m_macro3Enabled;
+        ctx.macro4          = m_macro4Enabled;
+        StartPortMenu::SetRenderContext(ctx);
+    }
+
+    void AdjustPortCtrlOption(int row, int delta, bool confirmPressed = false) {
+        static constexpr float kOpVals[4] = { 0.25f, 0.50f, 0.75f, 1.00f };
+        switch (row) {
+            case 0: // Diseño -> submenu (Aspecto .PNG / Posición táctil / Restablecer)
+                if (confirmPressed || delta != 0) {
+                    m_portMenuMode = 6;
+                    m_portDesignCursor = 0;
+                    StartPortMenu::QueueSound(0);
+                }
+                return;
+            case 1: // Visibilidad (Sí / No)
+                m_touchVisible = !m_touchVisible;
+                SaveLayoutConfig();
+                break;
+            case 2: { // Opacidad (25%, 50%, 75%, 100%)
+                const int nextIdx = (OpacityToIndex(m_buttonOpacity) + 4 + delta) % 4;
+                m_buttonOpacity = kOpVals[nextIdx];
+                SaveLayoutConfig();
+                break;
+            }
+            case 3: { // Sensibilidad táctil (0.5x, 1.0x, 1.5x, 2.0x)
+                const int nextIdx = (std::clamp(m_cameraSensitivityIndex, 0, 3) + 4 + delta) % 4;
+                SetCameraSensitivityIndex(nextIdx);
+                SaveSettings();
+                break;
+            }
+            case 4: // Botones especiales ("...") -> opens Macros submenu (M1..M4)
+                if (confirmPressed || delta != 0) {
+                    m_portMenuMode = 5;
+                    m_portMacroCursor = 0;
+                    StartPortMenu::QueueSound(0);
+                }
+                return;
+            case 5: // Distribución de mando ("Editar") -> opens Gamepad Mapping modal
+                if (confirmPressed || delta != 0) {
+                    OpenPortGamepadModal(4);
+                }
+                return;
+            case 6: // Distribución de teclado ("Editar") -> opens Keyboard Mapping modal
+                if (confirmPressed || delta != 0) {
+                    OpenPortKeyboardModal(4);
+                }
+                return;
+            default:
+                return;
+        }
+        StartPortMenu::QueueSound(3);
+    }
+
+    void AdjustPortMacroOption(int row) {
+        switch (row) {
+            case 0: m_macro1Enabled = !m_macro1Enabled; break;
+            case 1: m_macro2Enabled = !m_macro2Enabled; break;
+            case 2: m_macro3Enabled = !m_macro3Enabled; break;
+            case 3: m_macro4Enabled = !m_macro4Enabled; break;
+            default: return;
+        }
+        SaveLayoutConfig();
+        StartPortMenu::QueueSound(3);
+    }
+
+    void ActivatePortDesignOption(int row) {
+        switch (row) {
+            case 0:
+                OpenPortSkinEditModal(6);
+                break;
+            case 1:
+                OpenPortTouchEditModal(6);
+                break;
+            case 2:
+                InitDefaultButtons();
+                m_normLeftStickPos = { 0.12f, 0.76f };
+                m_leftStickScale = 1.0f;
+                RecalculateButtonPositions();
+                SaveLayoutConfig();
+                StartPortMenu::QueueSound(0);
+                break;
+            default:
+                break;
+        }
+    }
+
+    void AdjustPortSysOption(int row, int delta) {
+        switch (row) {
+            case 0: { // Idioma (0=ES, 1=EN, 2=FR, 3=DE, 4=IT) — instant live hot-swap!
+                const int nextLang = (m_langChoice + 5 + delta) % 5;
+                ApplyLanguageHotSwap(nextLang);
+                break;
+            }
+            case 1: // Daño flotante (Sí / No)
+                m_damageNumbersEnabled = !m_damageNumbersEnabled;
+                SaveLayoutConfig();
+                break;
+            case 2: // Cámara objetivo (Sí / No)
+                m_targetCameraEnabled = !m_targetCameraEnabled;
+                TargetCamera::SetEnabled(m_targetCameraEnabled);
+                SaveLayoutConfig();
+                break;
+            case 3: // Beber al andar (Sí / No)
+                m_drinkWalkEnabled = !m_drinkWalkEnabled;
+                DrinkWalk::SetEnabled(m_drinkWalkEnabled);
+                SaveLayoutConfig();
+                break;
+            case 4: // Ballesta móvil (Sí / No)
+                m_modernBowgunEnabled = !m_modernBowgunEnabled;
+                BowgunModern::SetEnabled(m_modernBowgunEnabled);
+                SaveLayoutConfig();
+                break;
+            case 5: // Vibración (0=No, 1=Suave, 2=Normal, 3=Fuerte)
+                m_riseRumbleLevel = (m_riseRumbleLevel + 4 + delta) % 4;
+                RiseRumble::SetLevel(m_riseRumbleLevel);
+                if (m_riseRumbleLevel > 0) RiseRumble::PlayPreviewPulse();
+                SaveLayoutConfig();
+                break;
+            case 6: // HUD dinámico (Sí / No)
+                m_wildsHudEnabled = !m_wildsHudEnabled;
+                WildsHud::SetEnabled(m_wildsHudEnabled);
+                SaveLayoutConfig();
+                break;
+            case 7: // Editar HUD (Page 2/2) — interactive in-game HUD position & scale editor!
+                OpenPortHudEditModal(3);
+                return;
+            default:
+                return;
+        }
+        StartPortMenu::QueueSound(3);
+    }
+
+    void AdjustPortGfxOption(int row, int delta) {
+        static constexpr int kFpsVals[4] = { 30, 60, 90, 120 };
+        switch (row) {
+            case 0: // Resolución (6 modes)
+                m_resolutionIndex = (m_resolutionIndex + 6 + delta) % 6;
+                ApplyResolutionScale(m_resolutionIndex);
+                SaveSettings();
+                break;
+            case 1: // Aspecto (3 modes: 16:9, Completa, 4:3)
+                m_aspectIndex = (m_aspectIndex + 3 + delta) % 3;
+                ApplyAspectRatio(m_aspectIndex);
+                SaveSettings();
+                break;
+            case 2: { // Límite FPS (30, 60, 90, 120)
+                const int nextIdx = (FpsLimitToIndex(m_fpsLimit) + 4 + delta) % 4;
+                m_fpsLimit = kFpsVals[nextIdx];
+                MH3FrameRateControl::SetTargetFPS(m_fpsLimit);
+                SaveSettings();
+                break;
+            }
+            case 3: // V-Sync (Sí / No)
+                m_vsync = !m_vsync;
+                aurora_enable_vsync(m_vsync);
+                SaveSettings();
+                break;
+            case 4: // Contador FPS (Sí / No)
+                m_showFpsHud = !m_showFpsHud;
+                SaveSettings();
+                break;
+            case 5: { // Texturas HD (Sí / No)
+                const bool cur = aurora::gfx::texture_replacement::is_enabled();
+                aurora::gfx::texture_replacement::set_enabled(!cur);
+                break;
+            }
+            case 6: // Bloom (0..3)
+                m_bloomLevel = (m_bloomLevel + 4 + delta) % 4;
+                aurora_set_bloom_level(m_bloomLevel);
+                SaveSettings();
+                break;
+            default:
+                return;
+        }
+        StartPortMenu::QueueSound(3);
+    }
+
+    void ExitPortMenuToTab(int targetNativeTab, int seId) {
+        StartPortMenu::QueueSound(seId);
+        m_portMenuMode = 0;
+        m_portMenuPrevNativeTab = targetNativeTab;
+        m_portMenuWaitRelease = true;
+        m_portMenuGuardUntilMs = NowMs() + 180;
+        PushStartPortMenuContext(0);
+    }
+
+    void PollStartPortMenuInput(const StartPortMenu::State& st) {
+        static bool lastUp = false, lastDown = false, lastLeft = false, lastRight = false;
+        static bool lastA = false, lastB = false, lastStart = false, lastL = false, lastR = false;
+
+        bool up = false, down = false, left = false, right = false;
+        bool a = false, b = false, startBtn = false, lBtn = false, rBtn = false;
+
+        // Keyboard support
+        int numKeys = 0;
+        const bool* keys = SDL_GetKeyboardState(&numKeys);
+        if (keys && numKeys > SDL_SCANCODE_ESCAPE) {
+            if (keys[SDL_SCANCODE_UP]    || keys[SDL_SCANCODE_W]) up = true;
+            if (keys[SDL_SCANCODE_DOWN]  || keys[SDL_SCANCODE_S]) down = true;
+            if (keys[SDL_SCANCODE_LEFT]  || keys[SDL_SCANCODE_A]) left = true;
+            if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) right = true;
+            if (keys[SDL_SCANCODE_Q]) lBtn = true;
+            if (keys[SDL_SCANCODE_E]) rBtn = true;
+            if (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_SPACE]) a = true;
+            if (keys[SDL_SCANCODE_ESCAPE] || keys[SDL_SCANCODE_BACKSPACE]) b = true;
+        }
+
+        // Gamepad + Generic raw joystick support respecting the user's configured layout
+        Gamepad_ReadMenuInput(&up, &down, &left, &right, &a, &b, &lBtn, &rBtn, nullptr, nullptr, &startBtn);
+
+        // Virtual touch controls support (Android on-screen D-Pad / Stick / A / B / L / R / Start / Select)
+        for (const auto& btn : m_buttons) {
+            if (!btn.isPressed) continue;
+            if (btn.mask & MH3_CL_UP)    up = true;
+            if (btn.mask & MH3_CL_DOWN)  down = true;
+            if (btn.mask & MH3_CL_LEFT)  left = true;
+            if (btn.mask & MH3_CL_RIGHT) right = true;
+            if (btn.mask & MH3_CL_A)     a = true;
+            if (btn.mask & MH3_CL_B)     b = true;
+            if (btn.mask & MH3_CL_L)     lBtn = true;
+            if (btn.mask & MH3_CL_R)     rBtn = true;
+            if (btn.mask & (MH3_CL_PLUS | MH3_CL_MINUS)) startBtn = true;
+        }
+        if (m_leftFingerId >= 0) {
+            if (m_leftY >  16) up = true;
+            if (m_leftY < -16) down = true;
+            if (m_leftX < -18) left = true;
+            if (m_leftX >  18) right = true;
+        }
+
+        // Release guard after leaving Opcs. back to a native tab so Left/Right/B doesn't bleed into MH3
+        if (m_portMenuWaitRelease) {
+            if ((!left && !right && !b && !a && !startBtn) || NowMs() >= m_portMenuGuardUntilMs) {
+                m_portMenuWaitRelease = false;
+            }
+            lastUp = up; lastDown = down; lastLeft = left; lastRight = right;
+            lastA = a; lastB = b; lastStart = startBtn; lastL = lBtn; lastR = rBtn;
+            return;
+        }
+
+        const int lastNativeTab = std::max(1, st.tabCount - 1);
+
+        if (m_portMenuMode == 0) {
+            // Only offline/quest 2-tab mode (Cazador | Info) adds "Opcs." in slot 2
+            if (st.tabCount == 2) {
+                if (m_portMenuPrevNativeTab < 0) {
+                    m_portMenuPrevNativeTab = st.nativeTab;
+                }
+                // Check ONLY m_portMenuPrevNativeTab (the steady-state tab BEFORE this press!)
+                // so Info->Cazador on Left NEVER bounces back to Opcs., and Cazador->Info on Right
+                // NEVER skips directly to Opcs.!
+                if (right && !lastRight) {
+                    if (m_portMenuPrevNativeTab == lastNativeTab) {
+                        m_portMenuMode = 1;
+                        m_portMenuCursor = 0;
+                        StartPortMenu::RequestNativeTab(lastNativeTab);
+                        StartPortMenu::QueueSound(6);
+                    }
+                } else if (left && !lastLeft) {
+                    if (m_portMenuPrevNativeTab == 0) {
+                        m_portMenuMode = 1;
+                        m_portMenuCursor = 0;
+                        StartPortMenu::RequestNativeTab(lastNativeTab);
+                        StartPortMenu::QueueSound(6);
+                    }
+                } else if (!left && !right) {
+                    m_portMenuPrevNativeTab = st.nativeTab;
+                }
+            }
+        } else if (m_portMenuMode == 1) {
+            // On "Opcs." tab (Row 0 = Gráficos, Row 1 = Sistemas, Row 2 = Controles, Row 3 = Logros)
+            constexpr int kOpcsRowCount = StartPortMenu::kOpcsRowCount;
+            if (left && !lastLeft) {
+                StartPortMenu::RequestNativeTab(lastNativeTab);
+                ExitPortMenuToTab(lastNativeTab, 6);
+            } else if (right && !lastRight) {
+                StartPortMenu::RequestNativeTab(0);
+                ExitPortMenuToTab(0, 6);
+            } else if ((b && !lastB) || (startBtn && !lastStart)) {
+                StartPortMenu::RequestCloseMenu();
+                ExitPortMenuToTab(-1, 1);
+            } else if (down && !lastDown) {
+                if (kOpcsRowCount > 1) {
+                    m_portMenuCursor = (m_portMenuCursor + 1) % kOpcsRowCount;
+                    StartPortMenu::QueueSound(3);
+                }
+            } else if (up && !lastUp) {
+                if (kOpcsRowCount > 1) {
+                    m_portMenuCursor = (m_portMenuCursor + kOpcsRowCount - 1) % kOpcsRowCount;
+                    StartPortMenu::QueueSound(3);
+                }
+            } else if (a && !lastA) {
+                if (m_portMenuCursor == 0) {
+                    m_portMenuMode = 2; // Enter "Gráficos" submenu
+                    m_portGfxCursor = 0;
+                    StartPortMenu::QueueSound(0);
+                } else if (m_portMenuCursor == 1) {
+                    m_portMenuMode = 3; // Enter "Sistemas" submenu
+                    m_portSysCursor = 0;
+                    m_portSysEditing = false;
+                    StartPortMenu::QueueSound(0);
+                } else if (m_portMenuCursor == 2) {
+                    m_portMenuMode = 4; // Enter "Controles" submenu
+                    m_portCtrlCursor = 0;
+                    StartPortMenu::QueueSound(0);
+                } else if (m_portMenuCursor == 3) {
+                    OpenPortAchievementsModal(1); // Open "Logros" popup modal
+                } else if (m_portMenuCursor == 4) {
+                    m_portMenuMode = 7; // Enter "Guardado" submenu
+                    m_portSaveCursor = 0;
+                    StartPortMenu::QueueSound(0);
+                }
+            }
+        } else if (m_portMenuMode == 2) {
+            // Inside "Gráficos" submenu (all 7 graphics options on 1 page!)
+            if (down && !lastDown) {
+                m_portGfxCursor = (m_portGfxCursor + 1) % StartPortMenu::kGfxOptionCount;
+                StartPortMenu::QueueSound(3);
+            } else if (up && !lastUp) {
+                m_portGfxCursor = (m_portGfxCursor + StartPortMenu::kGfxOptionCount - 1) % StartPortMenu::kGfxOptionCount;
+                StartPortMenu::QueueSound(3);
+            } else if (left && !lastLeft) {
+                AdjustPortGfxOption(m_portGfxCursor, -1);
+            } else if (right && !lastRight) {
+                AdjustPortGfxOption(m_portGfxCursor, +1);
+            } else if (a && !lastA) {
+                AdjustPortGfxOption(m_portGfxCursor, +1);
+            } else if ((b && !lastB) || (startBtn && !lastStart)) {
+                m_portMenuMode = 1; // Back to "Opcs." tab
+                StartPortMenu::QueueSound(1);
+            }
+        } else if (m_portMenuMode == 3) {
+            // Inside "Sistemas" submenu — 2 pages (Page 1/2: rows 0..6, Page 2/2: row 7 Editar HUD)
+            // Capcom MH3 style:
+            //   - Browsing (!m_portSysEditing): Left/Right (and L/R) switch pages; Up/Down move rows; A interacts!
+            //   - Interacting (m_portSysEditing): Left/Right (or Up/Down) change the value; A/B confirm & return to browsing!
+            if (m_portSysEditing) {
+                if (left && !lastLeft) {
+                    AdjustPortSysOption(m_portSysCursor, -1);
+                } else if (right && !lastRight) {
+                    AdjustPortSysOption(m_portSysCursor, +1);
+                } else if (up && !lastUp) {
+                    AdjustPortSysOption(m_portSysCursor, -1);
+                } else if (down && !lastDown) {
+                    AdjustPortSysOption(m_portSysCursor, +1);
+                } else if ((a && !lastA) || (b && !lastB) || (startBtn && !lastStart)) {
+                    m_portSysEditing = false;
+                    StartPortMenu::QueueSound((a && !lastA) ? 0 : 1);
+                }
+            } else {
+                const bool onPage2 = (m_portSysCursor >= 7);
+                if ((left && !lastLeft) || (right && !lastRight) || (lBtn && !lastL) || (rBtn && !lastR)) {
+                    m_portSysCursor = onPage2 ? 0 : 7;
+                    StartPortMenu::QueueSound(6);
+                } else if (down && !lastDown) {
+                    if (!onPage2) {
+                        m_portSysCursor = (m_portSysCursor + 1) % 7;
+                        StartPortMenu::QueueSound(3);
+                    }
+                } else if (up && !lastUp) {
+                    if (!onPage2) {
+                        m_portSysCursor = (m_portSysCursor + 6) % 7;
+                        StartPortMenu::QueueSound(3);
+                    }
+                } else if (a && !lastA) {
+                    if (m_portSysCursor == 7) {
+                        AdjustPortSysOption(7, +1); // Open "Editar HUD" directly
+                    } else {
+                        m_portSysEditing = true;
+                        StartPortMenu::QueueSound(0);
+                    }
+                } else if ((b && !lastB) || (startBtn && !lastStart)) {
+                    m_portSysEditing = false;
+                    m_portMenuMode = 1; // Back to "Opcs." tab
+                    StartPortMenu::QueueSound(1);
+                }
+            }
+        } else if (m_portMenuMode == 4) {
+            // Inside "Controles" submenu (all 7 controls options on 1 page!)
+            if (down && !lastDown) {
+                m_portCtrlCursor = (m_portCtrlCursor + 1) % StartPortMenu::kCtrlOptionCount;
+                StartPortMenu::QueueSound(3);
+            } else if (up && !lastUp) {
+                m_portCtrlCursor = (m_portCtrlCursor + StartPortMenu::kCtrlOptionCount - 1) % StartPortMenu::kCtrlOptionCount;
+                StartPortMenu::QueueSound(3);
+            } else if (left && !lastLeft) {
+                if (m_portCtrlCursor >= 1 && m_portCtrlCursor <= 3) {
+                    AdjustPortCtrlOption(m_portCtrlCursor, -1, false);
+                }
+            } else if (right && !lastRight) {
+                if (m_portCtrlCursor >= 1 && m_portCtrlCursor <= 3) {
+                    AdjustPortCtrlOption(m_portCtrlCursor, +1, false);
+                }
+            } else if (a && !lastA) {
+                AdjustPortCtrlOption(m_portCtrlCursor, +1, true);
+            } else if ((b && !lastB) || (startBtn && !lastStart)) {
+                m_portMenuMode = 1; // Back to "Opcs." tab
+                StartPortMenu::QueueSound(1);
+            }
+        } else if (m_portMenuMode == 5) {
+            // Inside "Botones especiales" (Macros M1..M4 submenu)
+            if (down && !lastDown) {
+                m_portMacroCursor = (m_portMacroCursor + 1) % StartPortMenu::kMacroOptionCount;
+                StartPortMenu::QueueSound(3);
+            } else if (up && !lastUp) {
+                m_portMacroCursor = (m_portMacroCursor + StartPortMenu::kMacroOptionCount - 1) % StartPortMenu::kMacroOptionCount;
+                StartPortMenu::QueueSound(3);
+            } else if ((left && !lastLeft) || (right && !lastRight) || (a && !lastA)) {
+                AdjustPortMacroOption(m_portMacroCursor);
+            } else if ((b && !lastB) || (startBtn && !lastStart)) {
+                m_portMenuMode = 4; // Back to "Controles" submenu
+                StartPortMenu::QueueSound(1);
+            }
+        } else if (m_portMenuMode == 6) {
+            // Inside "Diseño" (Button Skins .PNG / Touch Layout / Reset submenu)
+            if (down && !lastDown) {
+                m_portDesignCursor = (m_portDesignCursor + 1) % StartPortMenu::kDesignOptionCount;
+                StartPortMenu::QueueSound(3);
+            } else if (up && !lastUp) {
+                m_portDesignCursor = (m_portDesignCursor + StartPortMenu::kDesignOptionCount - 1) % StartPortMenu::kDesignOptionCount;
+                StartPortMenu::QueueSound(3);
+            } else if (a && !lastA) {
+                ActivatePortDesignOption(m_portDesignCursor);
+            } else if ((b && !lastB) || (startBtn && !lastStart)) {
+                m_portMenuMode = 4; // Back to "Controles" submenu
+                StartPortMenu::QueueSound(1);
+            }
+        } else if (m_portMenuMode == 7) {
+            // Inside "Guardado" (0 = Exportar, 1 = Importar, 2 = Crear respaldo)
+            if (down && !lastDown) {
+                m_portSaveCursor = (m_portSaveCursor + 1) % StartPortMenu::kSaveOptionCount;
+                StartPortMenu::QueueSound(3);
+            } else if (up && !lastUp) {
+                m_portSaveCursor = (m_portSaveCursor + StartPortMenu::kSaveOptionCount - 1) % StartPortMenu::kSaveOptionCount;
+                StartPortMenu::QueueSound(3);
+            } else if (a && !lastA) {
+                RequestSaveFolderAction(m_portSaveCursor + 1, 7);
+            } else if ((b && !lastB) || (startBtn && !lastStart)) {
+                m_portMenuMode = 1; // Back to "Opcs." tab
+                StartPortMenu::QueueSound(1);
+            }
+        }
+
+        lastUp = up; lastDown = down; lastLeft = left; lastRight = right;
+        lastA = a; lastB = b; lastStart = startBtn; lastL = lBtn; lastR = rBtn;
+    }
+
+    void RenderStartPortMenu() {
+        m_opcsTabHitW = 0.0f;
+        m_opcsTabHitH = 0.0f;
+
+        if (m_menuOpen || m_gamepadMappingOpen || m_keyboardMappingOpen || m_achievementsModalOpen ||
+            m_folderPickerOpen || m_nativeDialogWaiting ||
+            m_skinEditMode || m_editMode || m_hudEditMode || m_langSubmenuOpen || LayeredArmor::IsMenuOpen()) {
+            m_portMenuMode = 0;
+            m_portSysEditing = false;
+            m_portMenuWaitRelease = false;
+            PushStartPortMenuContext(0);
+            return;
+        }
+
+        const auto st = StartPortMenu::GetState();
+        if (!st.rootActive) {
+            m_portMenuMode = 0;
+            m_portSysEditing = false;
+            m_portReturnMode = 0;
+            m_portMenuWaitRelease = false;
+            m_portMenuPrevNativeTab = -1;
+            PushStartPortMenuContext(0);
+            return;
+        }
+
+        // Seamless return to Opcs. / Controles / Diseño right after closing a popup modal!
+        if (m_portReturnMode != 0) {
+            m_portMenuMode = m_portReturnMode;
+            m_portReturnMode = 0;
+            m_portMenuWaitRelease = true;
+            m_portMenuGuardUntilMs = NowMs() + 220;
+            SyncDesktopCursorForModals();
+        }
+
+        // Resolve exact active game viewport (HiDPI-safe) for mouse/touch hit zones
+        float vpX = 0.0f, vpY = 0.0f, vpW = float(m_width), vpH = float(m_height);
+        if (m_presentW > 0 && m_presentH > 0) {
+            const float scaleX = (m_presentDrawableW > 0) ? (float(m_width) / float(m_presentDrawableW)) : 1.0f;
+            const float scaleY = (m_presentDrawableH > 0) ? (float(m_height) / float(m_presentDrawableH)) : 1.0f;
+            vpX = float(m_presentX) * scaleX;
+            vpY = float(m_presentY) * scaleY;
+            vpW = float(m_presentW) * scaleX;
+            vpH = float(m_presentH) * scaleY;
+        }
+        if (vpW < 64.0f || vpH < 64.0f) return;
+
+        PollStartPortMenuInput(st);
+
+        // Push state to MH3's native game-thread UI renderer (100% original game textures & font!)
+        PushStartPortMenuContext();
+
+        if (st.tabCount != 2) return;
+
+        // Register invisible mouse/touch hit zones aligned to MH3's native sprite rects
+        if (m_portMenuMode == 0 && st.opcsTab.valid) {
+            const float ox = vpX + st.opcsTab.x * vpW;
+            const float oy = vpY + st.opcsTab.y * vpH;
+            const float ow = st.opcsTab.w * vpW;
+            const float oh = st.opcsTab.h * vpH * 0.65f;
+            m_opcsTabHitX = ox; m_opcsTabHitY = oy; m_opcsTabHitW = ow; m_opcsTabHitH = oh;
+            RegisterHitZone(ox, oy, ow, oh, [this]() {
+                m_portMenuMode = 1;
+                m_portMenuCursor = 0;
+                StartPortMenu::QueueSound(6);
+            });
+        } else if (m_portMenuMode == 1) {
+            if (st.cazTab.valid) {
+                RegisterHitZone(vpX + st.cazTab.x * vpW, vpY + st.cazTab.y * vpH,
+                                st.cazTab.w * vpW, st.cazTab.h * vpH * 0.65f, [this]() {
+                    StartPortMenu::RequestNativeTab(0);
+                    ExitPortMenuToTab(0, 6);
+                });
+            }
+            if (st.infoTab.valid) {
+                RegisterHitZone(vpX + st.infoTab.x * vpW, vpY + st.infoTab.y * vpH,
+                                st.infoTab.w * vpW, st.infoTab.h * vpH * 0.65f, [this]() {
+                    StartPortMenu::RequestNativeTab(1);
+                    ExitPortMenuToTab(1, 6);
+                });
+            }
+            if (st.row0.valid) {
+                RegisterHitZone(vpX + st.row0.x * vpW, vpY + (st.row0.y + 0.0f * st.rowStrideNorm) * vpH,
+                                st.row0.w * vpW, st.row0.h * vpH, [this]() {
+                    m_portMenuCursor = 0;
+                    m_portMenuMode = 2;
+                    m_portGfxCursor = 0;
+                    StartPortMenu::QueueSound(0);
+                });
+                RegisterHitZone(vpX + st.row0.x * vpW, vpY + (st.row0.y + 1.0f * st.rowStrideNorm) * vpH,
+                                st.row0.w * vpW, st.row0.h * vpH, [this]() {
+                    m_portMenuCursor = 1;
+                    m_portMenuMode = 3;
+                    m_portSysCursor = 0;
+                    m_portSysEditing = false;
+                    StartPortMenu::QueueSound(0);
+                });
+                RegisterHitZone(vpX + st.row0.x * vpW, vpY + (st.row0.y + 2.0f * st.rowStrideNorm) * vpH,
+                                st.row0.w * vpW, st.row0.h * vpH, [this]() {
+                    m_portMenuCursor = 2;
+                    m_portMenuMode = 4;
+                    m_portCtrlCursor = 0;
+                    StartPortMenu::QueueSound(0);
+                });
+                RegisterHitZone(vpX + st.row0.x * vpW, vpY + (st.row0.y + 3.0f * st.rowStrideNorm) * vpH,
+                                st.row0.w * vpW, st.row0.h * vpH, [this]() {
+                    m_portMenuCursor = 3;
+                    OpenPortAchievementsModal(1);
+                });
+                RegisterHitZone(vpX + st.row0.x * vpW, vpY + (st.row0.y + 4.0f * st.rowStrideNorm) * vpH,
+                                st.row0.w * vpW, st.row0.h * vpH, [this]() {
+                    m_portMenuCursor = 4;
+                    m_portMenuMode = 7;
+                    m_portSaveCursor = 0;
+                    StartPortMenu::QueueSound(0);
+                });
+            }
+        } else if (m_portMenuMode == 2) {
+            for (int i = 0; i < StartPortMenu::kGfxOptionCount; ++i) {
+                if (!st.optValBoxes[i].valid) continue;
+                const float vx = vpX + st.optValBoxes[i].x * vpW;
+                const float vy = vpY + st.optValBoxes[i].y * vpH;
+                const float vw = st.optValBoxes[i].w * vpW;
+                const float vh = st.optValBoxes[i].h * vpH;
+                RegisterHitZone(vx, vy, vw * 0.5f, vh, [this, i]() {
+                    m_portGfxCursor = i;
+                    AdjustPortGfxOption(i, -1);
+                });
+                RegisterHitZone(vx + vw * 0.5f, vy, vw * 0.5f, vh, [this, i]() {
+                    m_portGfxCursor = i;
+                    AdjustPortGfxOption(i, +1);
+                });
+            }
+        } else if (m_portMenuMode == 3) {
+            const bool onPage2 = (m_portSysCursor >= 7);
+            // Tap the top-right "< [1 / 2] >" page widget area to flip between Page 1 and Page 2 on touch/mouse!
+            if (st.optValBoxes[0].valid) {
+                const float vx0 = vpX + st.optValBoxes[0].x * vpW;
+                const float vy0 = vpY + st.optValBoxes[0].y * vpH;
+                const float vw0 = st.optValBoxes[0].w * vpW;
+                const float vh0 = st.optValBoxes[0].h * vpH;
+                RegisterHitZone(vx0 - vw0 * 0.15f, std::max(0.0f, vy0 - vh0 * 2.1f),
+                                vw0 * 1.35f, vh0 * 1.9f, [this]() {
+                    m_portSysEditing = false;
+                    m_portSysCursor = (m_portSysCursor < 7) ? 7 : 0;
+                    StartPortMenu::QueueSound(6);
+                });
+            }
+            if (!onPage2) {
+                for (int i = 0; i < 7; ++i) {
+                    if (!st.optValBoxes[i].valid) continue;
+                    const float vx = vpX + st.optValBoxes[i].x * vpW;
+                    const float vy = vpY + st.optValBoxes[i].y * vpH;
+                    const float vw = st.optValBoxes[i].w * vpW;
+                    const float vh = st.optValBoxes[i].h * vpH;
+                    RegisterHitZone(vx, vy, vw * 0.5f, vh, [this, i]() {
+                        m_portSysCursor = i;
+                        AdjustPortSysOption(i, -1);
+                    });
+                    RegisterHitZone(vx + vw * 0.5f, vy, vw * 0.5f, vh, [this, i]() {
+                        m_portSysCursor = i;
+                        AdjustPortSysOption(i, +1);
+                    });
+                }
+            } else {
+                // Page 2/2: Row 0 = "Editar HUD" (option 7)
+                if (st.optValBoxes[0].valid) {
+                    const float vx = vpX + st.optValBoxes[0].x * vpW;
+                    const float vy = vpY + st.optValBoxes[0].y * vpH;
+                    const float vw = st.optValBoxes[0].w * vpW;
+                    const float vh = st.optValBoxes[0].h * vpH;
+                    RegisterHitZone(vx, vy, vw, vh, [this]() {
+                        m_portSysCursor = 7;
+                        AdjustPortSysOption(7, +1);
+                    });
+                }
+            }
+        } else if (m_portMenuMode == 4) {
+            for (int i = 0; i < StartPortMenu::kCtrlOptionCount; ++i) {
+                if (!st.optValBoxes[i].valid) continue;
+                const float vx = vpX + st.optValBoxes[i].x * vpW;
+                const float vy = vpY + st.optValBoxes[i].y * vpH;
+                const float vw = st.optValBoxes[i].w * vpW;
+                const float vh = st.optValBoxes[i].h * vpH;
+                if (i >= 1 && i <= 3) {
+                    RegisterHitZone(vx, vy, vw * 0.5f, vh, [this, i]() {
+                        m_portCtrlCursor = i;
+                        AdjustPortCtrlOption(i, -1, false);
+                    });
+                    RegisterHitZone(vx + vw * 0.5f, vy, vw * 0.5f, vh, [this, i]() {
+                        m_portCtrlCursor = i;
+                        AdjustPortCtrlOption(i, +1, false);
+                    });
+                } else {
+                    RegisterHitZone(vx, vy, vw, vh, [this, i]() {
+                        m_portCtrlCursor = i;
+                        AdjustPortCtrlOption(i, +1, true);
+                    });
+                }
+            }
+        } else if (m_portMenuMode == 5) {
+            for (int i = 0; i < StartPortMenu::kMacroOptionCount; ++i) {
+                if (!st.optValBoxes[i].valid) continue;
+                const float vx = vpX + st.optValBoxes[i].x * vpW;
+                const float vy = vpY + st.optValBoxes[i].y * vpH;
+                const float vw = st.optValBoxes[i].w * vpW;
+                const float vh = st.optValBoxes[i].h * vpH;
+                RegisterHitZone(vx, vy, vw, vh, [this, i]() {
+                    m_portMacroCursor = i;
+                    AdjustPortMacroOption(i);
+                });
+            }
+        } else if (m_portMenuMode == 6) {
+            for (int i = 0; i < StartPortMenu::kDesignOptionCount; ++i) {
+                if (!st.optValBoxes[i].valid) continue;
+                const float vx = vpX + st.optValBoxes[i].x * vpW;
+                const float vy = vpY + st.optValBoxes[i].y * vpH;
+                const float vw = st.optValBoxes[i].w * vpW;
+                const float vh = st.optValBoxes[i].h * vpH;
+                RegisterHitZone(vx, vy, vw, vh, [this, i]() {
+                    m_portDesignCursor = i;
+                    ActivatePortDesignOption(i);
+                });
+            }
+        } else if (m_portMenuMode == 7) {
+            for (int i = 0; i < StartPortMenu::kSaveOptionCount; ++i) {
+                if (!st.optValBoxes[i].valid) continue;
+                const float vx = vpX + st.optValBoxes[i].x * vpW;
+                const float vy = vpY + st.optValBoxes[i].y * vpH;
+                const float vw = st.optValBoxes[i].w * vpW;
+                const float vh = st.optValBoxes[i].h * vpH;
+                RegisterHitZone(vx, vy, vw, vh, [this, i]() {
+                    m_portSaveCursor = i;
+                    RequestSaveFolderAction(i + 1, 7);
+                });
+            }
+        }
+    }
+
     void SaveMenuLanguage() {
         const char* user = std::getenv("MH3_USER_DIR");
         std::string dir = (user && *user) ? user : "/storage/emulated/0/MH3";
@@ -5441,7 +8282,7 @@ private:
             LOGE("SDL_SendAndroidMessage failed, attempting JNI call to ProcessPhoenix...");
             JNIEnv* env = reinterpret_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
             if (env) {
-                jclass cls = env->FindClass("com/oceantri/mh3/ProcessPhoenix");
+                jclass cls = env->FindClass("com/projectmoga/mh3/ProcessPhoenix");
                 if (cls) {
                     jmethodID mid = env->GetStaticMethodID(cls, "triggerRebirth", "(Landroid/content/Context;)V");
                     jobject act = reinterpret_cast<jobject>(SDL_GetAndroidActivity());
@@ -5471,6 +8312,10 @@ private:
         out << "TOUCH_VISIBLE " << (m_touchVisible ? 1 : 0) << '\n';
         out << "DAMAGE_NUMBERS " << (m_damageNumbersEnabled ? 1 : 0) << '\n';
         out << "TARGET_CAMERA " << (m_targetCameraEnabled ? 1 : 0) << '\n';
+        out << "DRINK_WALK " << (m_drinkWalkEnabled ? 1 : 0) << '\n';
+        out << "MODERN_BOWGUN " << (m_modernBowgunEnabled ? 1 : 0) << '\n';
+        out << "RISE_RUMBLE " << m_riseRumbleLevel << '\n';
+        out << "WILDS_HUD " << (m_wildsHudEnabled ? 1 : 0) << '\n';
         out << "OPACITY " << m_buttonOpacity << '\n';
         out << "GEAR_AUTOHIDE " << m_gearAutoHideSec << '\n';
         out << "MACRO1 " << (m_macro1Enabled ? 1 : 0) << '\n';
@@ -5494,6 +8339,11 @@ private:
             InitDefaultButtons();
             m_normLeftStickPos = { 0.12f, 0.76f };
             m_leftStickScale = 1.0f;
+            TargetCamera::SetEnabled(m_targetCameraEnabled);
+            DrinkWalk::SetEnabled(m_drinkWalkEnabled);
+            BowgunModern::SetEnabled(m_modernBowgunEnabled);
+            RiseRumble::SetLevel(m_riseRumbleLevel);
+            WildsHud::SetEnabled(m_wildsHudEnabled);
             return;
         }
 
@@ -5504,8 +8354,12 @@ private:
             std::string tag;
             if (!(iss >> tag)) continue;
             if (tag == "TOUCH_VISIBLE") { int v; iss >> v; m_touchVisible = (v != 0); }
-            else if (tag == "DAMAGE_NUMBERS") { int v; iss >> v; m_damageNumbersEnabled = (v != 0); }
-            else if (tag == "TARGET_CAMERA") { int v; iss >> v; m_targetCameraEnabled = (v != 0); TargetCamera::SetEnabled(m_targetCameraEnabled); }
+            else if (tag == "DAMAGE_NUMBERS") { int v = 0; iss >> v; m_damageNumbersEnabled = (v != 0); }
+            else if (tag == "TARGET_CAMERA") { int v = 0; iss >> v; m_targetCameraEnabled = (v != 0); }
+            else if (tag == "DRINK_WALK") { int v = 0; iss >> v; m_drinkWalkEnabled = (v != 0); }
+            else if (tag == "MODERN_BOWGUN") { int v = 0; iss >> v; m_modernBowgunEnabled = (v != 0); }
+            else if (tag == "RISE_RUMBLE") { int v = 0; iss >> v; m_riseRumbleLevel = std::clamp(v, 0, 3); }
+            else if (tag == "WILDS_HUD") { int v = 0; iss >> v; m_wildsHudEnabled = (v != 0); }
             else if (tag == "OPACITY") { iss >> m_buttonOpacity; m_buttonOpacity = std::clamp(m_buttonOpacity, 0.10f, 1.0f); }
             else if (tag == "GEAR_AUTOHIDE") { int v = 0; iss >> v; m_gearAutoHideSec = std::clamp(v, 0, 60); }
             else if (tag == "MACRO1") { int v; iss >> v; m_macro1Enabled = (v != 0); }
@@ -5528,96 +8382,112 @@ private:
                 }
             }
         }
+        TargetCamera::SetEnabled(m_targetCameraEnabled);
+        DrinkWalk::SetEnabled(m_drinkWalkEnabled);
+        BowgunModern::SetEnabled(m_modernBowgunEnabled);
+        RiseRumble::SetLevel(m_riseRumbleLevel);
+        WildsHud::SetEnabled(m_wildsHudEnabled);
     }
 
-    void ExportSaveFiles() {
+    void ExecuteSaveActionWithDir(int action, const std::filesystem::path& chosenDir) {
         const char* user = std::getenv("MH3_USER_DIR");
-        std::filesystem::path userDir = (user && *user) ? user : "/storage/emulated/0/MH3";
-        std::filesystem::path saveData = userDir / "nand/title/00010000/524d4850/data";
-        std::filesystem::path exportParent = "/storage/emulated/0/Download/MH3_Saves";
-
         std::error_code ec;
-        std::filesystem::create_directories(exportParent, ec);
-
-        auto res = mh3_save_manager::ExportSave(saveData, exportParent);
-        if (res.success) {
-            m_saveStatusMsg = (m_menuLang == 1)
-                ? ("Exported: " + res.output.filename().string() + " (in Download/MH3_Saves)")
-                : ("Exportado: " + res.output.filename().string() + " (en Download/MH3_Saves)");
-        } else {
-            m_saveStatusMsg = (m_menuLang == 1 ? "Error exporting: " : "Error al exportar: ") + res.detail;
-        }
-    }
-
-    void ImportSaveFiles() {
-        const char* user = std::getenv("MH3_USER_DIR");
-        std::filesystem::path userDir = (user && *user) ? user : "/storage/emulated/0/MH3";
+#if defined(__ANDROID__)
+        std::filesystem::path userDir = (user && *user) ? std::filesystem::path(user) : std::filesystem::path("/storage/emulated/0/MH3");
+#else
+        std::filesystem::path userDir = (user && *user) ? std::filesystem::path(user) : std::filesystem::current_path(ec);
+#endif
         std::filesystem::path saveData = userDir / "nand/title/00010000/524d4850/data";
         std::filesystem::path backupsRoot = userDir / "saves";
 
-        std::filesystem::path searchRoots[] = {
-            "/storage/emulated/0/Download/MH3_Saves",
-            "/storage/emulated/0/Download",
-            userDir / "saves"
-        };
-
-        std::filesystem::path candidateFolder;
-        for (const auto& root : searchRoots) {
-            std::error_code ec;
-            if (!std::filesystem::exists(root, ec)) continue;
-            for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
-                if (entry.is_directory()) {
-                    if (std::filesystem::exists(entry.path() / "title/00010000/524d4850/data") ||
-                        std::filesystem::exists(entry.path() / "nocopy/data00") ||
-                        std::filesystem::exists(entry.path() / "data/nocopy/data00") ||
-                        std::filesystem::exists(entry.path() / "data00")) {
+        if (action == 1) { // Exportar
+            std::filesystem::create_directories(chosenDir, ec);
+            auto res = mh3_save_manager::ExportSave(saveData, chosenDir);
+            if (res.success) {
+                m_saveStatusMsg = (m_menuLang == 1)
+                    ? ("Exported: " + res.output.filename().string() + " -> " + chosenDir.filename().string())
+                    : ("Exportado: " + res.output.filename().string() + " -> " + chosenDir.filename().string());
+                ShowSaveStatusToast(true, m_saveStatusMsg);
+                StartPortMenu::QueueSound(0);
+            } else {
+                m_saveStatusMsg = (m_menuLang == 1 ? "Error exporting: " : "Error al exportar: ") + res.detail;
+                ShowSaveStatusToast(false, m_saveStatusMsg);
+                StartPortMenu::QueueSound(1);
+            }
+        } else if (action == 2) { // Importar
+            std::filesystem::path candidateFolder;
+            if (LooksLikeSaveFolder(chosenDir)) {
+                candidateFolder = chosenDir;
+            } else {
+                for (const auto& entry : std::filesystem::directory_iterator(chosenDir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+                    if (ec) break;
+                    std::error_code ec2;
+                    if (entry.is_directory(ec2) && LooksLikeSaveFolder(entry.path())) {
                         candidateFolder = entry.path();
                         break;
                     }
                 }
             }
-            if (!candidateFolder.empty()) break;
-        }
 
-        if (candidateFolder.empty()) {
-            m_saveStatusMsg = (m_menuLang == 1)
-                ? "No Dolphin save found in Download/. Copy your save folder there."
-                : "No se halló partida Dolphin en Download/. Copia tu carpeta ahí.";
-            return;
-        }
+            if (candidateFolder.empty()) {
+                m_saveStatusMsg = (m_menuLang == 1)
+                    ? "No valid MH3 / Dolphin save found in the chosen folder."
+                    : "No se halló una partida válida en la carpeta elegida.";
+                ShowSaveStatusToast(false, m_saveStatusMsg);
+                StartPortMenu::QueueSound(1);
+                return;
+            }
 
-        mh3_save_manager::CreateBackup(saveData, backupsRoot);
+            std::filesystem::create_directories(backupsRoot, ec);
+            mh3_save_manager::CreateBackup(saveData, backupsRoot);
 
-        std::filesystem::path pendingRoot = userDir / "PendingImport";
-        auto stageRes = mh3_save_manager::StageImport(candidateFolder, pendingRoot);
-        if (!stageRes.success) {
-            m_saveStatusMsg = (m_menuLang == 1 ? "Error importing: " : "Error importando: ") + stageRes.detail;
-            return;
-        }
-        auto applyRes = mh3_save_manager::ApplyPendingImport(saveData, pendingRoot, backupsRoot);
-        if (applyRes.success) {
-            m_saveStatusMsg = (m_menuLang == 1)
-                ? "Dolphin save imported successfully! (Safety backup created)."
-                : "¡Partida Dolphin importada con éxito! (Backup de seguridad creado).";
-        } else {
-            m_saveStatusMsg = (m_menuLang == 1 ? "Error applying save: " : "Error al aplicar: ") + applyRes.detail;
+            std::filesystem::path pendingRoot = userDir / "PendingImport";
+            auto stageRes = mh3_save_manager::StageImport(candidateFolder, pendingRoot);
+            if (!stageRes.success) {
+                m_saveStatusMsg = (m_menuLang == 1 ? "Error importing: " : "Error importando: ") + stageRes.detail;
+                ShowSaveStatusToast(false, m_saveStatusMsg);
+                StartPortMenu::QueueSound(1);
+                return;
+            }
+            auto applyRes = mh3_save_manager::ApplyPendingImport(saveData, pendingRoot, backupsRoot);
+            if (applyRes.success) {
+                m_saveStatusMsg = (m_menuLang == 1)
+                    ? "Save imported successfully! (Safety backup created)."
+                    : "¡Partida importada con éxito! (Respaldo de seguridad creado).";
+                ShowSaveStatusToast(true, m_saveStatusMsg);
+                StartPortMenu::QueueSound(0);
+            } else {
+                m_saveStatusMsg = (m_menuLang == 1 ? "Error applying save: " : "Error al aplicar: ") + applyRes.detail;
+                ShowSaveStatusToast(false, m_saveStatusMsg);
+                StartPortMenu::QueueSound(1);
+            }
+        } else if (action == 3) { // Crear respaldo
+            std::filesystem::create_directories(chosenDir, ec);
+            auto res = mh3_save_manager::CreateBackup(saveData, chosenDir);
+            if (res.success) {
+                m_saveStatusMsg = (m_menuLang == 1)
+                    ? ("Backup saved: " + res.output.filename().string() + " -> " + chosenDir.filename().string())
+                    : ("Respaldo guardado: " + res.output.filename().string() + " -> " + chosenDir.filename().string());
+                ShowSaveStatusToast(true, m_saveStatusMsg);
+                StartPortMenu::QueueSound(0);
+            } else {
+                m_saveStatusMsg = (m_menuLang == 1 ? "Error creating backup: " : "Error creando respaldo: ") + res.detail;
+                ShowSaveStatusToast(false, m_saveStatusMsg);
+                StartPortMenu::QueueSound(1);
+            }
         }
     }
 
-    void CreateQuickBackup() {
-        const char* user = std::getenv("MH3_USER_DIR");
-        std::filesystem::path userDir = (user && *user) ? user : "/storage/emulated/0/MH3";
-        std::filesystem::path saveData = userDir / "nand/title/00010000/524d4850/data";
-        std::filesystem::path backupsRoot = userDir / "saves";
+    void ExportSaveFiles() {
+        RequestSaveFolderAction(1, 0);
+    }
 
-        auto res = mh3_save_manager::CreateBackup(saveData, backupsRoot);
-        if (res.success) {
-            m_saveStatusMsg = (m_menuLang == 1)
-                ? ("Backup saved: " + res.output.filename().string())
-                : ("Copia guardada: " + res.output.filename().string());
-        } else {
-            m_saveStatusMsg = (m_menuLang == 1 ? "Error creating backup: " : "Error creando copia: ") + res.detail;
-        }
+    void ImportSaveFiles() {
+        RequestSaveFolderAction(2, 0);
+    }
+
+    void CreateQuickBackup() {
+        RequestSaveFolderAction(3, 0);
     }
 
     void SaveSkinConfig() {
@@ -5960,17 +8830,21 @@ private:
     bool m_restarting = false;
     int m_menuTab = 0;
     int m_resolutionIndex = 0; // 0: Wii Original (1x)
-    int m_aspectIndex = 0;     // 16:9 Panorámica (default)
+    int m_aspectIndex = 2;     // 2: 4:3 (default)
     bool m_fullscreen = false;
     bool m_vsync = true;
-    int m_fpsLimit = 60;
-    bool m_showFpsHud = true;
+    int m_fpsLimit = 30;       // 30 FPS (default)
+    bool m_showFpsHud = true;  // FPS counter ON (default)
     bool m_skipEfbCpu = true;
     bool m_asyncShaders = true;
-    int m_bloomLevel = 2; // 0: Desactivado, 1: Suave, 2: Original (Wii), 3: Intenso
+    int m_bloomLevel = 0;      // 0: Desactivado (default)
     bool m_touchVisible = true;
-    bool m_damageNumbersEnabled = true;
-    bool m_targetCameraEnabled = true;
+    bool m_damageNumbersEnabled = false;
+    bool m_targetCameraEnabled = false;
+    bool m_drinkWalkEnabled = false;
+    bool m_modernBowgunEnabled = false;
+    int m_riseRumbleLevel = 0; // 0=Off (default), 1=Soft, 2=Normal (MH Rise), 3=Strong
+    bool m_wildsHudEnabled = false;
     std::vector<TargetBadgeHit> m_targetBadgeHits;
     int m_presentX = 0;
     int m_presentY = 0;
@@ -5987,6 +8861,54 @@ private:
     int m_langChoice = 0;      // 0: Español
     bool m_langSubmenuOpen = false;
     int m_langSubmenuCursor = 0;
+
+    // Native-integrated Select (-) Menu "Opcs." (Port Options) tab & submenus
+    int m_portMenuMode = 0;          // 0=inactive, 1=Opcs., 2=Gráficos, 3=Sistemas, 4=Controles, 5=Macros, 6=Diseño, 7=Guardado
+    int m_portMenuCursor = 0;        // selected row on Opcs. tab (0..4)
+    int m_portGfxCursor = 0;         // selected row inside Gráficos submenu (0..6)
+    int m_portSysCursor = 0;         // selected row inside Sistemas submenu (0..7)
+    bool m_portSysEditing = false;   // true when interacting with selected Sistemas option value
+    int m_portCtrlCursor = 0;        // selected row inside Controles submenu (0..6)
+    int m_portMacroCursor = 0;       // selected row inside Botones especiales submenu (0..3)
+    int m_portDesignCursor = 0;      // selected row inside Diseño submenu (0..2)
+    int m_portSaveCursor = 0;        // selected row inside Guardado submenu (0..2)
+    int m_portReturnMode = 0;        // mode to restore when closing popup modals opened from Opcs.
+    bool m_achievementsModalOpen = false;
+    int64_t m_modalOpenedAtMs = 0;
+
+    // Cross-Platform Folder Picker (SDL3 native OS dialog on Linux/Win + built-in browser on Android/fallback)
+    struct FolderEntry {
+        std::string name;
+        std::string fullPath;
+        bool isSaveDir = false;
+    };
+    bool m_folderPickerOpen = false;
+    int m_folderPickerAction = 0; // 1=Export, 2=Import, 3=Backup
+    std::string m_folderPickerDir;
+    std::vector<FolderEntry> m_folderPickerEntries;
+    int m_folderPickerCursor = 0;
+    float m_folderPickerScrollY = 0.0f;
+    float m_folderPickerMaxScrollY = 0.0f;
+
+    std::mutex m_folderDialogMutex;
+    bool m_nativeDialogWaiting = false;
+    int m_pendingNativeDialogAction = 0;
+    bool m_nativeDialogCompleted = false;
+    bool m_nativeDialogCancelled = false;
+    bool m_nativeDialogFallback = false;
+    std::string m_nativeDialogPickedPath;
+
+    // On-screen Save Operation Toast
+    bool m_saveToastSuccess = true;
+    std::string m_saveToastMsg;
+    int64_t m_saveToastUntilMs = 0;
+    int m_portMenuPrevNativeTab = 0; // tracks steady-state MH3 native tab before Left/Right edge
+    bool m_portMenuWaitRelease = false;
+    int64_t m_portMenuGuardUntilMs = 0;
+    float m_opcsTabHitX = 0.0f;
+    float m_opcsTabHitY = 0.0f;
+    float m_opcsTabHitW = 0.0f;
+    float m_opcsTabHitH = 0.0f;
     int m_titleCursorIdx = -1;
     bool m_langBtnHovered = false;
     double m_liveFps = 60.0;
@@ -6000,8 +8922,8 @@ private:
     std::string m_ipInputBuffer = "192.168.1.";
     std::string m_portInputBuffer = "18080";
 
-    // Macros & Edit Mode
-    bool m_macro1Enabled = true;
+    // Macros & Edit Mode (all off by default to match original game behavior)
+    bool m_macro1Enabled = false;
     bool m_macro2Enabled = false;
     bool m_macro3Enabled = false;
     bool m_macro4Enabled = false;
@@ -6009,6 +8931,16 @@ private:
     int m_selectedButtonIndex = -1;
     bool m_editDragging = false;
     int m_editFingerId = -1;
+
+    // In-Game HUD Layout Editor State
+    bool m_hudEditMode = false;
+    int m_selectedHudElement = 0;
+    bool m_hudDragging = false;
+    int m_hudDragFingerId = -1;
+    float m_hudDragStartX = 0.0f;
+    float m_hudDragStartY = 0.0f;
+    float m_hudDragOrigOffX = 0.0f;
+    float m_hudDragOrigOffY = 0.0f;
 
     // Custom Button Skins (.PNG) & File Browser State
     bool m_skinEditMode = false;
@@ -6041,6 +8973,7 @@ private:
     bool m_layeredWasOpen = false;
     int m_layeredCacheSlot = -1;
     std::vector<LayeredArmor::CraftedArmorEntry> m_layeredCache;
+    std::vector<CustomSkins::SkinEntry> m_customSkinsCache;
 
     // Achievement System State
     bool m_achievementUnlocked[kAchievementCount]{};
@@ -6150,9 +9083,8 @@ void TouchControls_HandleSdlEvent(const void* sdlEvent) {
                 }
             }
         }
-        if (event->key.key == SDLK_F1) {
-            g_touchSettingsEngine.ToggleMenu();
-        } else if (event->key.key == SDLK_ESCAPE) {
+        // F1 disabled so players use the native Select (-) "Opcs." menu (legacy menu preserved)
+        if (event->key.key == SDLK_ESCAPE) {
             if (g_touchSettingsEngine.IsMenuOpen()) {
                 g_touchSettingsEngine.SetMenuOpen(false);
             }

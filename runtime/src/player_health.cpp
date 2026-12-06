@@ -21,6 +21,7 @@
 #include "guest_call.h"
 #include "memory.h"
 #include "port_check.h"
+#include "rise_rumble.h"
 
 namespace {
 
@@ -96,6 +97,8 @@ static void PlAddHealthPort(CpuContext* ctx) {
 
     if (Read16s(player + kRedHealth) < health)
         Memory::Write16(player + kRedHealth, uint16_t(health));
+
+    RiseRumble::OnPlayerHealthChange(player, amount, health);
 }
 
 extern "C" void MH3_PlAddHealth(CpuContext* ctx) {
