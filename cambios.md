@@ -348,3 +348,32 @@ Esta sección detalla todas las mejoras, correcciones críticas y nuevas funcion
 
 ### 7.7. Rebrand Completo a `Project-Moga`
 - Unificación de rutas y nombres a **Project-Moga** en Android (`com.projectmoga.mh3`, `ProjectMogaActivity`, logs `project-moga_*.txt`), Linux (`~/.local/share/Project-Moga`, `Project-Moga.log`, `project-moga.desktop`) y Windows (`ProjectMoga.exe`), manteniendo la carpeta de partidas y datos de Android en `/storage/emulated/0/MH3`.
+
+---
+
+## 8. Cambios Implementados desde la Versión 1.8 a la Versión 1.8.5
+
+### 8.1. Correcciones del Editor de HUD (`runtime/include/hud_layout.h`, `runtime/src/hud_layout.cpp`, `runtime/src/hud_draw.cpp`, `runtime/src/touch_controls.cpp`)
+- **Texto de objetos anclado a su caja:** se agregó vaciado del buffer de fuentes nativo (`0x8005CA08`) antes y después de cada bloque `HudLayout::ScopedElement`, logrando que los nombres de objetos (`"Poción"`, munición, etc.) se muevan y escalen junto a la caja de **Objetos**.
+- **Cofres y menús intactos:** se retiró toda transformación de `HudLayout` sobre las ramas de Caja de suministros / entregas / cofres de campo (`0x802E5EF4`, `0x802E64D0`, `0x802E6B10`), evitando que se desplacen o escalen al mover el Mapa.
+- **Limitado estrictamente a los 7 elementos del HUD en partida:** **Reloj**, **Vida y Stamina**, **Oxígeno**, **Arma / Filo** (incluyendo ahora la hoja de filo del HUD moderno), **Equipo** (tu nombre, Cha-Cha y jugadores online), **Mapa** y **Objetos**, con cajas iniciales alineadas a sus posiciones reales en pantalla.
+
+### 8.2. Menú Nativo `Opcs.` Disponible en Online / Loc Lac (`runtime/include/start_port_menu.h`, `runtime/src/start_port_menu.cpp`, `runtime/src/touch_controls.cpp`)
+- **Carrusel nativo de 3 pestañas visibles:** en Loc Lac (`Cazador | Info | Online`), pulsar **Derecha** desde `Online` o **Izquierda** desde `Cazador` entra en `Opcs.` mostrando el carrusel `< Info | Online | Opcs.` en los 5 idiomas, preservando el tamaño original del marco (`256px`) en `4:3`, `16:9` y `Nativa`.
+- **Atajo nativo `[L] Opcs.`:** botón nativo (`obj[220]` + fuente bitmap de MH3) ubicado bajo la esquina izquierda de la caja de descripción frente a `[R] Notas de cazador`, utilizable con botón **`L`** (tecla `Q`) o toque/clic directo.
+
+### 8.3. Botón Rápido para Mostrar/Ocultar Controles Táctiles en Android (`runtime/src/touch_controls.cpp`)
+- **Solo Android (`#ifdef __ANDROID__`):** botón discreto en la esquina superior derecha con ícono vectorial de mando (translúcido cuando los botones están visibles; borde cian con línea roja cuando están ocultos) para reactivar u ocultar los controles táctiles al instante sin quedar atrapado si no se usa mando físico.
+
+### 8.4. Pantalla Completa Real en Android < 15 — PR #38 por `@abarchin` (`packaging/android/src/org/libsdl/app/SDLActivity.java`)
+- Integrado `applyImmersiveMode(Window)` que aplica `layoutInDisplayCutoutMode` (`ALWAYS` en API 30+, `SHORT_EDGES` en API 29) escribiéndolo correctamente con `window.setAttributes(lp)` y oculta status/navigation bars mediante `WindowInsetsController` + flags legacy en `onCreate`, `onWindowFocusChanged`, cambios de estilo de ventana y `rehideSystemUi`, eliminando la barra negra superior en dispositivos Android 10–14 como la AYN Thor.
+
+### 8.5. Cámara Libre sin Autocentrado (`runtime/src/camera_input.cpp`, `runtime/src/field_camera.cpp`)
+- Desactivado el giro automático horizontal detrás del cazador al caminar/correr/nadar (`swingBack` / `follow`) y el retorno vertical automático a 0° tras 1 segundo (`kPitchHold`) / auto-inclinado bajo el agua.
+- El centrado manual con **`L`**, la **Cámara Objetivo** y el apuntado con ballesta/balista/cañón se mantienen intactos.
+
+### 8.6. Corrección de Vibración Prolongada en Katana y Mandos (`runtime/src/rise_rumble.cpp`, `runtime/src/controller_host.cpp`, `runtime/src/touch_controls.cpp`)
+- **Aura espiritual de Katana corregida:** `plw + 0x386` usa escala `0..100` (niveles `0`, `1..40` Blanca, `41..80` Amarilla, `81..100` Roja según `func_8027492C`); ahora dispara un único pulso limpio de `180 ms` al subir de nivel con cooldown de `120 ms` entre cortes espirituales.
+- **Curva de decaimiento limpia:** `ApplyMotorCurve` desciende suavemente hasta `0` sin mantener el piso del 50% en colas residuales, y `StepCameraShake` corta limpiamente por debajo de `0.04`.
+- **Control de ritmo FF en mandos USB/Bluetooth:** `UpdateGamepadRumble` respeta un intervalo mínimo de `>= 20 ms` en actualizaciones activas con pulsos de `150 ms` y confirmación de parada, evitando saturar la cola de vibración en combos rápidos.
+- **Limpieza de logs:** eliminado el log de depuración `UpdateSample buttons active` que llenaba `Project-Moga.log` en cada frame al mantener pulsado un botón.

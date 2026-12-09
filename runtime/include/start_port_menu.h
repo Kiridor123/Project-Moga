@@ -80,6 +80,7 @@ struct State {
     RectNorm cazTab{};                        // "Cazador" tab slot (sprite 501 relative to 488)
     RectNorm infoTab{};                       // "Info" tab slot (sprite 502 relative to 488)
     RectNorm opcsTab{};                       // 3rd tab slot "Opcs." (sprite 503 relative to 488)
+    RectNorm onlineOpcsBtn{};                 // Online 3-tab mode: native "[L] Opcs." button under descBox (581)
     RectNorm row0{};                          // First menu item strip (sprite 540 anchor, 208x22)
     RectNorm optValBoxes[kGfxOptionCount]{};  // Exact right value boxes for all 7 Gráficos rows (1891..1897)
     float rowStrideNorm = 0.0f;               // Vertical row stride normalized to [0..1] (26 / 480)

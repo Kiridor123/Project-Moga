@@ -83,7 +83,7 @@ if [ ! -f "${KEYSTORE}" ]; then
     keytool -genkeypair -v -keystore "${KEYSTORE}" -alias oceantri -keyalg RSA -keysize 2048 -validity 10000 \
         -storepass oceantrikey -keypass oceantrikey -dname "CN=OceanTri, OU=Gaming, O=Recomp, L=City, S=State, C=US"
 fi
-APP_VERSION="${APP_VERSION:-v1.8}"
+APP_VERSION="${APP_VERSION:-v1.8.5}"
 APK_NAME="Project-Moga-Android-${APP_VERSION}-arm64.apk"
 OUTPUT_APK="${BUILD_DIR}/${APK_NAME}"
 rm -f "${OUTPUT_APK}"

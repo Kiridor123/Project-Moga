@@ -45,6 +45,7 @@ enum : uint32_t {
     PartsShown = 0x802E550C, // (state): 1 when the gauges show
     Overlaid = 0x802A0368,   // (state): nonzero skips the alternatives
     MenuOpen = 0x800CF2E4,
+    FontFlush = 0x8005CA08,
     HudScaleX = 0x802D9FD4,
     HudLayoutPos = 0x802E05B4, // (spriteId, s16 outXY[2])
 };
@@ -109,6 +110,14 @@ void FieldHudDraw(CpuContext* cpu) {
     const bool wildsEnabled = WildsHud::IsEnabled() && state != 0u;
     const bool partsShown = (call(PartsShown, {state}) == 1);
 
+    // Helper: flush queued bitmap text before entering AND before leaving a HUD element's
+    // transform scope so text (item names like "Poción", ammo names, party names, map labels)
+    // ALWAYS moves & scales 100% locked to its own HUD box and never leaks to other UI!
+    auto flushHudFonts = [&]() {
+        call(FontFlush);
+        call(SetZMode, {0, 0, 0});
+    };
+
     if (wildsEnabled && partsShown) {
         // Capture live player HP/Stamina/Sharpness/Oxygen and EXACT native child sprite anchors
         // (parent + child desc rx/ry) plus MH3's live ScreenOrtho width/height so alignment is
@@ -152,6 +161,7 @@ void FieldHudDraw(CpuContext* cpu) {
         // Weapon HUD (0x802EC764): keep Bowgun HUD, Cannon/Ballista, Long Sword Spirit
         // Gauge (0x802F1470), and Switch Axe Phial Gauge (0x802F1724) 100% intact,
         // suppressing ONLY the vanilla Sharpness sword icon (0x802F1308).
+        flushHudFonts();
         {
             HudLayout::ScopedElement hudElem(HudLayout::Weapon);
             const uint8_t weap = Memory::Read8(state + 2);
@@ -171,96 +181,107 @@ void FieldHudDraw(CpuContext* cpu) {
                     call(0x802F1724, {kHud, posBuf, 0}); // Switch Axe Phial Gauge
                 }
             }
+            flushHudFonts();
         }
 
         // Keep Quest Clock (PartA) and Party HP (PartC), skip vanilla HP/Stamina/Oxygen (PartB)
         {
             HudLayout::ScopedElement hudElem(HudLayout::Clock);
             Timed(call, PartA, 0x802E7228);
+            flushHudFonts();
         }
         {
             HudLayout::ScopedElement hudElem(HudLayout::Party);
             Timed(call, PartC, 0x802ED4E4);
+            flushHudFonts();
         }
     } else {
         WildsHud::HideNow();
+        flushHudFonts();
         {
             HudLayout::ScopedElement hudElem(HudLayout::Weapon);
             Timed(call, Clock, 0x802EC764);
+            flushHudFonts();
         }
 
         if (partsShown) {
             {
                 HudLayout::ScopedElement hudElem(HudLayout::Clock);
                 Timed(call, PartA, 0x802E7228);
+                flushHudFonts();
             }
             {
                 HudLayout::ScopedElement hudElem(HudLayout::HealthStamina);
                 Timed(call, PartB, 0x802E8004);
+                flushHudFonts();
             }
             {
                 HudLayout::ScopedElement hudElem(HudLayout::Party);
                 Timed(call, PartC, 0x802ED4E4);
+                flushHudFonts();
             }
         }
     }
 
-    {
-        // 0x802EE890 draws floating 3D world-projected interaction/gather prompts
-        HudLayout::ScopedElement hudElem(HudLayout::Notices);
-        Timed(call, Map, 0x802EE890, {kHud});
-    }
+    // Floating world prompts / player status — keep untouched at native screen projection
+    Timed(call, Map, 0x802EE890, {kHud});
 
-    if (Memory::Read8(player + kPlayerShown) != 0) {
-        HudLayout::ScopedElement hudElem(HudLayout::Notices);
+    if (Memory::Read8(player + kPlayerShown) != 0)
         Timed(call, Player, 0x802EF160, {kHud});
-    }
 
+    bool minimapDrawn = false;
     if (call(Overlaid, {state}) == 0) {
         if (Memory::Read8(state + kVariantA) != 0) {
-            HudLayout::ScopedElement hudElem(HudLayout::Minimap);
+            // Supply Box / Field Chest overlay — NEVER transform with Minimap!
             Timed(call, AltA, 0x802E5EF4);
         } else if (Memory::Read8(state + kVariantB) != 0) {
-            HudLayout::ScopedElement hudElem(HudLayout::Minimap);
+            // Delivery / Item Box overlay — NEVER transform with Minimap!
             Timed(call, AltB, 0x802E64D0);
         } else if (Memory::Read8(state + kVariantC) != 0) {
-            HudLayout::ScopedElement hudElem(HudLayout::Minimap);
+            // Special box / field menu overlay — NEVER transform with Minimap!
             Timed(call, AltC, 0x802E6B10);
         } else {
-            // 0x802E8EC8 draws the Area Minimap (sprite 3043 + map geometry + markers)
+            // 0x802E8EC8 draws ONLY the Area Minimap (sprite 3043 + map geometry + markers)
+            flushHudFonts();
             {
                 HudLayout::ScopedElement hudElem(HudLayout::Minimap);
                 Timed(call, AltD, 0x802E8EC8);
+                flushHudFonts();
             }
+            minimapDrawn = true;
 
             // 0x802EE6C0 (ammo/coating bar, sprite 3193) and 0x802EDD48 (item pouch, sprite 3104)
-            // are strictly the Items HUD, completely decoupled from the Minimap!
+            // + flushHudFonts() inside the scope so "Poción" / ammo text moves WITH the item box!
             if (call(PartsShown, {state}) == 1) {
-                HudLayout::ScopedElement hudElem(HudLayout::Items);
-                Timed(call, AltD, 0x802EE6C0, {state, kHud + kMeterArgument});
-                Timed(call, AltD, 0x802EDD48, {state, kHud + kItemArgument});
+                flushHudFonts();
+                {
+                    HudLayout::ScopedElement hudElem(HudLayout::Items);
+                    Timed(call, AltD, 0x802EE6C0, {state, kHud + kMeterArgument});
+                    Timed(call, AltD, 0x802EDD48, {state, kHud + kItemArgument});
+                    flushHudFonts();
+                }
             }
         }
     }
 
-    {
-        // 0x802EA3A0 flushes deferred Minimap icon markers queued by 0x802E8EC8 (0x802EBC34/802EBF3C)
+    // 0x802EA3A0 flushes deferred Minimap icon markers ONLY when the Minimap actually drew this frame!
+    if (minimapDrawn) {
+        flushHudFonts();
         HudLayout::ScopedElement hudElem(HudLayout::Minimap);
         Timed(call, Items, 0x802EA3A0, {kHud});
+        flushHudFonts();
+    } else {
+        Timed(call, Items, 0x802EA3A0, {kHud});
     }
-    {
-        HudLayout::ScopedElement hudElem(HudLayout::Notices);
-        Timed(call, Late, 0x802E6F18);
-    }
+
+    // Remaining HUD/menu overlays (Late, Last, Menu, Finish) remain at untouched native projection
+    Timed(call, Late, 0x802E6F18);
     Timed(call, Last, 0x80383B48);
 
     if (call(MenuOpen) != 0)
         Timed(call, Menu, 0x802EF488);
 
-    {
-        HudLayout::ScopedElement hudElem(HudLayout::Notices);
-        Timed(call, Finish, 0x802EF794);
-    }
+    Timed(call, Finish, 0x802EF794);
 }
 
 } // namespace

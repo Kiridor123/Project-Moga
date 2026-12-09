@@ -241,11 +241,13 @@ void UpdateGamepadRumble(SDL_Gamepad* pad, SDL_Joystick* rawJoy, bool menuOpen) 
     static uint16_t s_lastTrigL = 0, s_lastTrigR = 0;
     static void* s_lastDevice = nullptr;
     static auto s_lastSend = std::chrono::steady_clock::time_point::min();
+    static bool s_pendingStopConfirm = false;
 
     void* activeDevice = pad ? static_cast<void*>(pad) : static_cast<void*>(rawJoy);
     if (!activeDevice) {
         s_lastDevice = nullptr;
         s_lastLow = s_lastHigh = s_lastTrigL = s_lastTrigR = 0;
+        s_pendingStopConfirm = false;
         return;
     }
 
@@ -257,16 +259,21 @@ void UpdateGamepadRumble(SDL_Gamepad* pad, SDL_Joystick* rawJoy, bool menuOpen) 
     const bool wasTrigActive = (s_lastTrigL != 0 || s_lastTrigR != 0);
 
     const bool devChanged = (activeDevice != s_lastDevice);
-    // 20ms pacing prevents Bluetooth DualShock 4 HID output report queue saturation while staying responsive
-    const bool elapsed = (now - s_lastSend) >= std::chrono::milliseconds(20);
+    const auto sinceLastMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - s_lastSend).count();
+    // Enforce >= 20ms pacing on active updates so USB/BT controllers (xpad/evdev/DS4) never
+    // saturate their FF/HID queue during rapid multi-hit combos (e.g. Long Sword Spirit combo).
+    const bool elapsed = (sinceLastMs >= 20);
     const bool stopNow = (!active && wasActive) || (!trigActive && wasTrigActive);
+    const bool stopConfirm = (!active && !trigActive && s_pendingStopConfirm && sinceLastMs >= 45);
+    const bool startNow = (active && !wasActive) || (trigActive && !wasTrigActive);
     const bool bigDelta =
         std::abs(int(m.lowFreq) - int(s_lastLow)) > 1024 ||
         std::abs(int(m.highFreq) - int(s_lastHigh)) > 1024 ||
         std::abs(int(m.triggerLeft) - int(s_lastTrigL)) > 1024 ||
         std::abs(int(m.triggerRight) - int(s_lastTrigR)) > 1024;
 
-    if (!devChanged && !stopNow && !(active && (elapsed || bigDelta)) && !(trigActive && (elapsed || bigDelta)))
+    if (!devChanged && !stopNow && !stopConfirm && !startNow &&
+        !((active || trigActive) && elapsed && (bigDelta || sinceLastMs >= 60)))
         return;
 
     s_lastDevice = activeDevice;
@@ -275,8 +282,14 @@ void UpdateGamepadRumble(SDL_Gamepad* pad, SDL_Joystick* rawJoy, bool menuOpen) 
     s_lastHigh = m.highFreq;
     s_lastTrigL = m.triggerLeft;
     s_lastTrigR = m.triggerRight;
+    if (stopNow) {
+        // Send one redundant zero-rumble confirmation 45ms later in case a USB/BT FF stop report was dropped
+        s_pendingStopConfirm = true;
+    } else if (stopConfirm || active || trigActive) {
+        s_pendingStopConfirm = false;
+    }
 
-    const uint32_t durMs = active ? 250u : 0u;
+    const uint32_t durMs = active ? 150u : 0u;
     if (pad) {
         if (!SDL_RumbleGamepad(pad, m.lowFreq, m.highFreq, durMs)) {
             // Fallback for controllers where SDL_RumbleGamepad reports unsupported but raw joystick FF works
@@ -284,8 +297,8 @@ void UpdateGamepadRumble(SDL_Gamepad* pad, SDL_Joystick* rawJoy, bool menuOpen) 
                 SDL_RumbleJoystick(padJoy, m.lowFreq, m.highFreq, durMs);
             }
         }
-        if (trigActive || wasTrigActive) {
-            SDL_RumbleGamepadTriggers(pad, m.triggerLeft, m.triggerRight, trigActive ? 250u : 0u);
+        if (trigActive || wasTrigActive || stopConfirm) {
+            SDL_RumbleGamepadTriggers(pad, m.triggerLeft, m.triggerRight, trigActive ? 150u : 0u);
         }
     } else if (rawJoy) {
         SDL_RumbleJoystick(rawJoy, m.lowFreq, m.highFreq, durMs);

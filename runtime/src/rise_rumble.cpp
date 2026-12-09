@@ -111,11 +111,14 @@ inline float LevelMotorFloor(int level) noexcept {
 }
 
 inline float ApplyMotorCurve(float raw, float master, float floorVal) noexcept {
-    if (raw <= 0.01f || master <= 0.001f)
+    if (raw <= 0.03f || master <= 0.001f)
         return 0.0f;
-    // Compensate for ERM gamepad motor deadzone/stiction so mid-strength pulses hit with real weight
+    // Smoothly ramp out of 0 for low decaying tails (0.03..0.18) so motors never linger at
+    // 50% floor strength after an attack finishes, while keeping mid/strong hits punchy.
     const float shaped = std::clamp(std::pow(std::clamp(raw, 0.0f, 1.0f), 0.72f) * master, 0.0f, 1.0f);
-    return std::clamp(floorVal + (1.0f - floorVal) * shaped, 0.0f, 1.0f);
+    const float fade = std::clamp((raw - 0.03f) / 0.15f, 0.0f, 1.0f);
+    const float effFloor = floorVal * fade;
+    return std::clamp(effFloor + (1.0f - effFloor) * shaped, 0.0f, 1.0f);
 }
 
 struct Voice {
@@ -174,8 +177,9 @@ struct EngineState {
     int16_t prevSaPhial = 100;
     int saDrainStreak = 0;
     int16_t prevLsSpirit = 0;
-    uint16_t prevLsAura = 0;
+    uint16_t prevLsAuraTier = 0;
     int16_t prevLsFullTime = 0;
+    Clock::time_point lastLsSlashStamp{};
     int lanceDashTick = 0;
 
     // Monster Em::Rumble edge detection
@@ -598,20 +602,28 @@ void StepPlayer(CpuContext* ctx, uint32_t plw) {
     }
 
     // 8. Long Sword (wt=7) Spirit Aura Level-Up (White/Yellow/Red) & Spirit Blade slashes
+    // Verified from func_8027492C & func_8027CAAC: plw+0x386 is 0..100 (0=None, 1..40=White,
+    // 41..80=Yellow, 81..100=Red), and Spirit Roundslash adds +40 & sets fullTime (+0x468) = 900.
     if (wt == 7u) {
         const int16_t spirit = int16_t(Memory::Read16(plw + kPlwLsSpirit));
-        const uint16_t aura = Memory::Read16(plw + kPlwLsAuraLevel);
+        const int16_t auraRaw = int16_t(Memory::Read16(plw + kPlwLsAuraLevel));
+        const uint16_t auraTier = (auraRaw > 80) ? 3u : ((auraRaw > 40) ? 2u : ((auraRaw > 0) ? 1u : 0u));
         const int16_t fullTime = int16_t(Memory::Read16(plw + kPlwLsFullTime));
-        if (aura > g_eng.prevLsAura && aura <= 3u) {
-            const float lvl = float(aura) / 3.0f;
-            PushPulse(0.72f + 0.28f * lvl, 0.88f + 0.12f * lvl, 210.0f, 5.0f, 1.15f, 0.0f, 0.0f, 0.45f, 0.65f);
-        } else if (fullTime > 850 && g_eng.prevLsFullTime <= 0) {
-            PushPulse(0.54f, 0.80f, 150.0f, 6.0f, 1.20f);
-        } else if (state == 4u && (int32_t(spirit) - int32_t(g_eng.prevLsSpirit)) <= -8) {
-            PushPulse(0.46f, 0.72f, 100.0f, 4.0f, 1.25f);
+        const float lsSlashGapMs = std::chrono::duration<float, std::milli>(now - g_eng.lastLsSlashStamp).count();
+
+        if (auraTier > g_eng.prevLsAuraTier) {
+            const float lvl = float(auraTier) / 3.0f;
+            PushPulse(0.70f + 0.28f * lvl, 0.85f + 0.15f * lvl, 180.0f, 5.0f, 1.20f, 0.0f, 0.0f, 0.40f, 0.60f);
+            g_eng.lastLsSlashStamp = now;
+        } else if (fullTime > 850 && g_eng.prevLsFullTime <= 0 && lsSlashGapMs > 120.0f) {
+            PushPulse(0.50f, 0.74f, 130.0f, 5.0f, 1.25f);
+            g_eng.lastLsSlashStamp = now;
+        } else if (state == 4u && (int32_t(spirit) - int32_t(g_eng.prevLsSpirit)) <= -8 && lsSlashGapMs > 120.0f) {
+            PushPulse(0.44f, 0.68f, 90.0f, 4.0f, 1.25f);
+            g_eng.lastLsSlashStamp = now;
         }
         g_eng.prevLsSpirit = spirit;
-        g_eng.prevLsAura = aura;
+        g_eng.prevLsAuraTier = auraTier;
         g_eng.prevLsFullTime = fullTime;
     }
 
@@ -679,11 +691,13 @@ void StepCameraShake(uint32_t cam) noexcept {
     }
 
     std::lock_guard<std::mutex> lock(g_eng.mtx);
-    // Smooth attack / gentle release so oscillatory camera shake feels like a heavy seismic wave
+    // Smooth attack / crisp release so camera shake rumble stops cleanly right after the shake ends
     const float targetLow = norm * 1.00f;
     const float targetHigh = norm * 0.82f;
-    g_eng.shakeLow = (targetLow > g_eng.shakeLow) ? targetLow : (g_eng.shakeLow * 0.82f + targetLow * 0.18f);
-    g_eng.shakeHigh = (targetHigh > g_eng.shakeHigh) ? targetHigh : (g_eng.shakeHigh * 0.80f + targetHigh * 0.20f);
+    g_eng.shakeLow = (targetLow > g_eng.shakeLow) ? targetLow : (g_eng.shakeLow * 0.70f + targetLow * 0.30f);
+    g_eng.shakeHigh = (targetHigh > g_eng.shakeHigh) ? targetHigh : (g_eng.shakeHigh * 0.68f + targetHigh * 0.32f);
+    if (g_eng.shakeLow < 0.04f) g_eng.shakeLow = 0.0f;
+    if (g_eng.shakeHigh < 0.04f) g_eng.shakeHigh = 0.0f;
     g_eng.shakeStamp = Clock::now();
 }
 

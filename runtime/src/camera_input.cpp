@@ -190,23 +190,12 @@ static void CameraYawInputPort(CpuContext* ctx) {
         Memory::Write32(work + kYawTarget, Memory::Read32(work + kYawTarget) + uint32_t(GameStep::Share(turn)));
     };
 
-    const int32_t follow = int8_t(Memory::Read8(work + kFollow));
-
-    if (game.Call<CameraMode>({work}) == 0 && follow >= 0 && (game.Call<OptionConfig>({Memory::Read8(plw + kPlwPlayer), 11}) & 0xFF) != 1) {
-        following = 1;
-
-        if (Memory::Read8(work + kFollowing) == 0 && follow == 1)
-            SnapBehind(work, plw);
-
-        if (follow == 0 || follow == 2 || follow == 3) {
-            swingBack(kSwingLo);
-
-            if (follow != 0)
-                following = 0;
-        } else if (follow == 1) {
-            swingBack(kFloatZero);
-        }
-    } else if (game.Call<TargetHeld>({plw, 0}) == 1) {
+    // Automatic horizontal follow / swing-back behind the hunter is intentionally disabled
+    // so manual camera framing (right stick / mouse / touch) stays where the player aims.
+    // Explicit aiming (TargetHeld) and manual L-button centering / Target Camera still work.
+    (void)kFollow;
+    (void)kSwingLo;
+    if (game.Call<TargetHeld>({plw, 0}) == 1) {
         if (Memory::Read8(work + kSnapped) == 0)
             SnapBehind(work, plw);
 

@@ -6,7 +6,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 EXE="${1:?usage: build_appimage.sh <MH3 executable>}"
-APP_VERSION="${APP_VERSION:-v1.8}"
+APP_VERSION="${APP_VERSION:-v1.8.5}"
 ARCH=x86_64
 
 WORK_DIR="${PROJECT_ROOT}/packaging/linux/build"

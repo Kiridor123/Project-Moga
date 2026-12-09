@@ -432,6 +432,8 @@ void RenderNativeOverlay(GuestCall& call, uint32_t scratchBuf,
     // 0=ES, 1=EN, 2=FR, 3=DE, 4=IT
     const int L = std::clamp(rctx.langChoice, 0, 4);
 
+    static constexpr const char* kTabInfo[5]  = { "Info", "Info", "Infos", "Info", "Info" };
+    static constexpr const char* kTabOnline[5]= { "Online", "Online", "En ligne", "Online", "Online" };
     static constexpr const char* kTabOpcs[5]  = { "Opcs.", "Port", "Opt.", "Port", "Opz." };
     static constexpr const char* kCatGfx[5]   = { "Gráficos", "Graphics", "Graphismes", "Grafik", "Grafica" };
     static constexpr const char* kCatSys[5]   = { "Sistemas", "System", "Système", "System", "Sistema" };
@@ -451,27 +453,48 @@ void RenderNativeOverlay(GuestCall& call, uint32_t scratchBuf,
     const uint32_t posA = scratchBuf + kOffPosA;
     const uint32_t posB = scratchBuf + kOffPosB;
 
-    // --- MODE 0: Native Cazador / Info active — dock Capcom's exact 3rd inactive tab (503) ---
+    // --- MODE 0: Native Cazador / Info (/ Online) active ---
     if (rctx.mode == 0) {
-        if (tabCount != 2) return; // Online City already occupies slot 2 with "Ciudad"
-
         Memory::Write32(posA, 0u);
         call(kHudLayoutFn, {488u, posA});
         const int16_t bx = int16_t(int16_t(Memory::Read16(posA + 0u)) + slideX);
         const int16_t by = int16_t(Memory::Read16(posA + 2u));
         WritePos(posA, bx, by);
 
-        if (nativeTab == 1) {
-            // Draw inactive tab 503 tucked cleanly BEHIND Info's raised clay tab (499 + 505),
-            // matching Capcom's exact obj[24] layer order!
-            DrawSpriteList(call, scratchBuf, {503u, 499u, 505u}, posA, /*useAnimFn=*/true);
-        } else {
-            DrawSpriteList(call, scratchBuf, {503u}, posA, /*useAnimFn=*/true);
-        }
+        if (tabCount == 2) {
+            // Offline / Quests: dock Capcom's exact 3rd inactive tab (503) in slot 2
+            if (nativeTab == 1) {
+                // Draw inactive tab 503 tucked cleanly BEHIND Info's raised clay tab (499 + 505),
+                // matching Capcom's exact obj[24] layer order!
+                DrawSpriteList(call, scratchBuf, {503u, 499u, 505u}, posA, /*useAnimFn=*/true);
+            } else {
+                DrawSpriteList(call, scratchBuf, {503u}, posA, /*useAnimFn=*/true);
+            }
 
-        // Draw "Opcs." in MH3's native serif font centered on sprite 503 (x=162..232, y=-16..+16)
-        DrawNativeText(call, scratchBuf, 545u, 197, -11, 15, 17,
-                       kColTabInactive, 5u, posA, kTabOpcs[L]);
+            // Draw "Opcs." in MH3's native serif font centered on sprite 503 (x=162..232, y=-16..+16)
+            DrawNativeText(call, scratchBuf, 545u, 197, -11, 15, 17,
+                           kColTabInactive, 5u, posA, kTabOpcs[L]);
+        } else {
+            // Online Loc Lac City (3 native tabs: Cazador | Info | Online):
+            // 1. Golden carousel arrow ">" right of the 3rd tab hinting Opcs. to the right
+            DrawNativeText(call, scratchBuf, 545u, 241, -12, 13, 17,
+                           kColTabActiveGold, 5u, posA, ">");
+
+            // 2. Capcom-native "[L] Opcs." quick-access button right below the left corner of
+            //    the description box (581), aligned across from "[R] Notas de cazador"
+            Memory::Write32(posB, 0u);
+            call(kHudLayoutFn, {581u, posB});
+            const int16_t dx = int16_t(int16_t(Memory::Read16(posB + 0u)) + slideX);
+            const int16_t dy = int16_t(Memory::Read16(posB + 2u));
+            WritePos(posB, int16_t(dx + 4), int16_t(dy + 79));
+            if (const uint32_t obj220 = GetUiObj(220u)) {
+                call(kDrawSpriteArrFn, {obj220, posB});
+            }
+            DrawNativeText(call, scratchBuf, 1884u, 19, 5, 10, 15,
+                           kColTabActiveGold, 5u, posB, "[L]");
+            DrawNativeText(call, scratchBuf, 1884u, 54, 5, 10, 15,
+                           kColRowActiveWhite, 5u, posB, kTabOpcs[L]);
+        }
         return;
     }
 
@@ -488,9 +511,31 @@ void RenderNativeOverlay(GuestCall& call, uint32_t scratchBuf,
             call(kDrawSpriteAnimFn, {obj20, 0u, posA});
         }
 
-        // 2. Exact Capcom 3-tab artwork: inactive Cazador (501+508), inactive Info (502+507),
-        //    and raised active reddish-brown clay 3rd tab (500) with rivets & pixel outline!
-        DrawSpriteList(call, scratchBuf, {501u, 502u, 500u, 508u, 507u}, posA, /*useAnimFn=*/true);
+        // 2. Exact Capcom 3-tab artwork:
+        //    - Offline (2 native tabs): [ Cazador ] [ Info ] [ Opcs. ]
+        //    - Online  (3 native tabs): carousel [ < Info ] [ Online ] [ Opcs. ]
+        if (tabCount == 2) {
+            DrawSpriteList(call, scratchBuf, {501u, 502u, 500u, 508u, 507u}, posA, /*useAnimFn=*/true);
+        } else {
+            DrawSpriteList(call, scratchBuf, {501u, 502u, 500u}, posA, /*useAnimFn=*/true);
+            auto tabCenterX = [&](uint32_t sid, int16_t fallback) -> int16_t {
+                const uint32_t d = call(kHudLayoutFn, {sid, 0u});
+                if (!InRam(d)) return fallback;
+                const int16_t rx = int16_t(Memory::Read16(d + 0u));
+                int16_t rw = int16_t(Memory::Read16(d + 8u));
+                if (rw < 0) rw = int16_t(-rw);
+                return (rw > 8) ? int16_t(rx + rw / 2) : fallback;
+            };
+            const int16_t tab0Cx = tabCenterX(501u, 53);
+            const int16_t tab1Cx = tabCenterX(502u, 125);
+            const int16_t onlineFontW = (L == 2) ? 10 : 12; // "En ligne" fits cleanly in tab 1
+            DrawNativeText(call, scratchBuf, 545u, 12, -12, 13, 17,
+                           kColTabActiveGold, 5u, posA, "<");
+            DrawNativeText(call, scratchBuf, 545u, tab0Cx, -11, 14, 17,
+                           kColTabInactive, 5u, posA, kTabInfo[L]);
+            DrawNativeText(call, scratchBuf, 545u, tab1Cx, -11, onlineFontW, 17,
+                           kColTabInactive, 5u, posA, kTabOnline[L]);
+        }
 
         // 3. Active golden "Opcs." label centered on raised tab 500
         DrawNativeText(call, scratchBuf, 545u, 198, -11, 16, 18,
@@ -1107,11 +1152,19 @@ void UpdateFromGameHud(GuestCall& call, uint32_t scratchBuf) {
     next.rowCount   = rowCount;
     next.hudScaleX  = hudScaleX;
 
+    int16_t descX = 0, descY = 0;
     next.frameBox = QueryAbsoluteSprite(call, 488u, posA, slideX, denomX, denomY, &baseX, &baseY);
-    next.descBox  = QueryAbsoluteSprite(call, 581u, posA, slideX, denomX, denomY);
+    next.descBox  = QueryAbsoluteSprite(call, 581u, posA, slideX, denomX, denomY, &descX, &descY);
     next.cazTab   = QueryChildSprite(call, 501u, baseX, baseY, denomX, denomY);
     next.infoTab  = QueryChildSprite(call, 502u, baseX, baseY, denomX, denomY);
     next.opcsTab  = QueryChildSprite(call, 503u, baseX, baseY, denomX, denomY);
+    if (tabCount >= 3 && next.descBox.valid) {
+        next.onlineOpcsBtn.x = float(descX + 4) / denomX;
+        next.onlineOpcsBtn.y = float(descY + 79) / denomY;
+        next.onlineOpcsBtn.w = 80.0f / denomX;
+        next.onlineOpcsBtn.h = 27.0f / denomY;
+        next.onlineOpcsBtn.valid = true;
+    }
 
     int16_t row0X = 0, row0Y = 0;
     QueryAbsoluteSprite(call, 540u, posA, slideX, denomX, denomY, &row0X, &row0Y);

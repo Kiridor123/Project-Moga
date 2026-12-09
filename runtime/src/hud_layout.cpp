@@ -39,24 +39,22 @@ std::string ConfigPath() {
     return dir + "/hud_layout.cfg";
 }
 
-// Default normalized anchor boxes & pivots matching MH3's native HUD geometry
+// Default normalized anchor boxes & pivots matching MH3's real on-screen HUD geometry
 constexpr HudLayout::DefaultBox kDefaultBoxes[HudLayout::Count] = {
     // 0: Clock (top-left Quest Clock)
-    { 0.010f, 0.018f, 0.115f, 0.180f, 0.068f, 0.108f },
-    // 1: HealthStamina (HP, Stamina & Wilds Sharpness right of Clock)
-    { 0.125f, 0.025f, 0.340f, 0.125f, 0.125f, 0.055f },
+    { 0.030f, 0.014f, 0.105f, 0.165f, 0.082f, 0.096f },
+    // 1: HealthStamina (HP & Stamina bars right of Clock)
+    { 0.132f, 0.032f, 0.305f, 0.062f, 0.132f, 0.044f },
     // 2: Oxygen (original vertical left oxygen bar below Clock)
-    { 0.020f, 0.215f, 0.044f, 0.285f, 0.042f, 0.215f },
-    // 3: Weapon (Sharpness / Bowgun / LS / SA gauge)
-    { 0.125f, 0.155f, 0.220f, 0.095f, 0.125f, 0.155f },
-    // 4: Party (Party members / Cha-Cha left side)
-    { 0.015f, 0.515f, 0.230f, 0.220f, 0.015f, 0.515f },
+    { 0.050f, 0.190f, 0.032f, 0.265f, 0.066f, 0.190f },
+    // 3: Weapon (Sharpness blade / Bowgun ammo / LS Spirit / SA Phial right below Stamina)
+    { 0.132f, 0.095f, 0.150f, 0.045f, 0.132f, 0.115f },
+    // 4: Party (Hunter name, Cha-Cha & online teammates directly below Clock)
+    { 0.080f, 0.172f, 0.155f, 0.145f, 0.080f, 0.172f },
     // 5: Minimap (Area map top-right)
-    { 0.720f, 0.025f, 0.265f, 0.365f, 0.852f, 0.207f },
-    // 6: Items (Item pouch / ammo bar bottom-right)
-    { 0.610f, 0.720f, 0.375f, 0.255f, 0.798f, 0.848f },
-    // 7: Notices (Notifications / Status / Target badges bottom-center)
-    { 0.300f, 0.780f, 0.290f, 0.180f, 0.445f, 0.870f },
+    { 0.695f, 0.085f, 0.265f, 0.460f, 0.828f, 0.315f },
+    // 6: Items (Item pouch / ammo bar & item name bottom-right)
+    { 0.720f, 0.755f, 0.220f, 0.220f, 0.830f, 0.865f },
 };
 
 bool IsIdentity(float ox, float oy, float sc) {
@@ -165,11 +163,11 @@ Rect GetCurrentRect(int elem) {
 const char* GetElementName(int elem, int lang) {
     // 0=ES, 1=EN, 2=FR, 3=DE, 4=IT
     static constexpr const char* kNames[5][Count] = {
-        { "Reloj", "Vida y Stamina", "Oxígeno", "Arma / Filo", "Equipo", "Mapa", "Objetos", "Avisos / Otros" },
-        { "Clock", "Health & Stamina", "Oxygen", "Weapon / Sharp", "Party", "Minimap", "Items", "Notices / Misc" },
-        { "Horloge", "Vie & Endurance", "Oxygène", "Arme / Tranch.", "Équipe", "Carte", "Objets", "Avis / Autres" },
-        { "Uhr", "Leben & Ausdauer", "Sauerstoff", "Waffe / Schärfe", "Team", "Karte", "Objekte", "Hinweise / Sonst." },
-        { "Orologio", "Salute & Vigore", "Ossigeno", "Arma / Acutezza", "Squadra", "Mappa", "Oggetti", "Avvisi / Altro" }
+        { "Reloj", "Vida y Stamina", "Oxígeno", "Arma / Filo", "Equipo", "Mapa", "Objetos" },
+        { "Clock", "Health & Stamina", "Oxygen", "Weapon / Sharp", "Party", "Minimap", "Items" },
+        { "Horloge", "Vie & Endurance", "Oxygène", "Arme / Tranch.", "Équipe", "Carte", "Objets" },
+        { "Uhr", "Leben & Ausdauer", "Sauerstoff", "Waffe / Schärfe", "Team", "Karte", "Objekte" },
+        { "Orologio", "Salute & Vigore", "Ossigeno", "Arma / Acutezza", "Squadra", "Mappa", "Oggetti" }
     };
     const int L = std::clamp(lang, 0, 4);
     if (elem < 0 || elem >= Count) return "?";

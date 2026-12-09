@@ -2,28 +2,37 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Platforms: Windows | Linux | Android](https://img.shields.io/badge/Platforms-Windows%20x64%20%7C%20Linux%20x86__64%20%7C%20Android%20ARM64-green.svg)](https://github.com/Kiridor123/Project-Moga)
-[![Latest Release](https://img.shields.io/badge/Release-v1.8-brightgreen.svg)](https://github.com/Kiridor123/Project-Moga/releases)
+[![Latest Release](https://img.shields.io/badge/Release-v1.8.5-brightgreen.svg)](https://github.com/Kiridor123/Project-Moga/releases)
 [![Crossplay: PC / Android / Consolas](https://img.shields.io/badge/Online-Crossplay%20MH3SP-orange.svg)](https://github.com/Kiridor123/Project-Moga/releases)
 
 **Project Moga** (anteriormente *OceanTriRecomp Android & Linux*) es una bifurcación multiplataforma de **[krisztsa/OceanTriRecomp](https://github.com/krisztsa/OceanTriRecomp)** que lleva **Monster Hunter Tri** de forma nativa a **Windows (x64)**, **Linux (x86_64 AppImage)** y **Android (ARM64)** mediante recompilación estática de código (AOT — *Ahead-of-Time*), logrando rendimiento nativo hasta 120 FPS y **multijugador online con crossplay total** sin necesidad de emulación pesada.
 
 ---
 
-## ✨ Novedades Destacadas (v1.8)
+## ✨ Novedades Destacadas (v1.8.5)
 
+- **🌐 Menú Nativo `Opcs.` ahora disponible en Online (Loc Lac):**
+  - Carrusel nativo de pestañas (`< Info | Online | Opcs.`) sin alterar el ancho del menú original (`4:3`, `16:9` y `Nativa`), más un botón nativo **`[L] Opcs.`** alineado junto a `[R] Notas de cazador` accesible por mando (`L`), teclado (`Q`) o toque/clic.
+- **📱 Botón Rápido para Ocultar/Mostrar Controles Táctiles (Solo Android):**
+  - Botón discreto en la esquina superior derecha de Android para alternar los controles táctiles en cualquier momento, evitando quedarse sin botones si no se tiene mando físico.
+- **📱 Corrección de Pantalla Completa / Barra Negra Superior en Android < 15 (PR #38 por `@abarchin`):**
+  - Modo inmersivo real con `setAttributes()` para el recorte de pantalla (*display cutout*) y `WindowInsetsController` en dispositivos Android 10–14 como la AYN Thor.
+- **🎥 Cámara Libre sin Autocentrado:**
+  - Desactivado el autocentrado horizontal al caminar/nadar y el autonivelado vertical que devolvía la cámara a 0° tras 1 segundo; el centrado manual con `L` y la Cámara Objetivo siguen funcionando con normalidad.
+- **📐 Editor de HUD Pulido (7 elementos exactos):**
+  - El texto de los objetos (`"Poción"`, munición, etc.) ahora se mueve anclado a su caja, los cofres/Caja de suministros ya no se mueven con el Mapa y la hoja de filo del HUD moderno sigue a **Arma / Filo**.
+- **⚔️ Vibración de Katana y Mandos Corregida:**
+  - Corregida la vibración prolongada tras el último combo espiritual de la Katana (lectura exacta de los niveles de aura `0..100`, curva de decaimiento suave hasta 0 y ritmo de envío estable para mandos USB/Bluetooth).
 - **🎨 Skins 3D Personalizadas (`.glb`) + Conversor SFM → GLB con Visor 3D:**
   - Soporte nativo para cargar modelos 3D personalizados en formato **glTF 2.0 (`.glb`)** con *GPU skinning* hasta 128 huesos, equipables en vivo desde el Baúl de Objetos (**`Armadura Superp.`** → pestaña **Skins**).
   - Nueva herramienta en Python con **interfaz gráfica 3D OpenGL** y línea de comandos (`scripts/sfm_to_glb.py` y `scripts/sfm_to_glb_gui.py`) para convertir modelos de Source Filmmaker (`.mdl`, `.vvd`, `.dx90.vtx`, `.vmt`, `.vtf`, incluso dentro de `.zip`, `.rar` o `.7z`) a `.glb` listos para el juego.
   - 📖 **Guía completa paso a paso:** consulta [`docs/SFM_TO_GLB_GUIDE.md`](docs/SFM_TO_GLB_GUIDE.md).
-- **🧭 Nuevo Menú Nativo `Opcs.` integrado en el Menú Select (`-`):**
+- **🧭 Menú Nativo `Opcs.` integrado en el Menú Select (`-`):**
   - Construido 100 % con las texturas y fuente bitmap originales de Monster Hunter Tri en **5 idiomas** (Español, English, Français, Deutsch, Italiano) con **cambio de idioma instantáneo sin reiniciar**.
   - Categorías dedicadas de **Gráficos**, **Sistemas** (2 páginas `1/2` y `2/2` con navegación estilo MH3), **Controles** (Diseño `.PNG`, Macros M1–M4, Mando y Teclado), **Logros** y **Guardado** (exportar, importar y respaldar partidas).
-- **💓 HUD Moderno estilo Monster Hunter Wilds (`HUD dinámico`):**
-  - Barra de vida con **electrocardiograma (ECG) reactivo** según combate, peligro o veneno, estela de daño, barra de stamina con límite de hambre y brillo de Zumo de Poder, indicador de filo curvo y **barra de oxígeno vertical en su posición original a la izquierda** con efecto de burbujas bajo el agua.
-  - Alineación exacta en **`4:3`**, **`16:9`** y **`Nativa` (ultrawide)**.
-- **📐 Editor Completo del HUD en Partida (`Opcs. -> Sistemas -> Página 2/2 -> Editar HUD`):**
-  - Mueve y escala (`40 %`–`180 %`) de forma independiente **todos los elementos del HUD** en vivo sobre la partida: **Reloj**, **Vida y Stamina**, **Oxígeno**, **Arma / Filo**, **Equipo (Cha-Cha/Jugadores)**, **Mapa**, **Objetos / Bolsa** y **Avisos / Otros**.
-  - Funciona con toque/arrastre, ratón, mando y teclado; se guarda automáticamente en `hud_layout.cfg`.
+- **💓 HUD Moderno estilo Monster Hunter Wilds (`HUD dinámico`) + Editor del HUD:**
+  - Barra de vida con **electrocardiograma (ECG) reactivo**, barra de stamina, hoja de filo y **barra de oxígeno vertical en su posición original a la izquierda**, con alineación exacta en **`4:3`**, **`16:9`** y **`Nativa`**.
+  - Editor en vivo (**`Opcs. -> Sistemas -> Página 2/2 -> Editar HUD`**) para mover y escalar (`40 %`–`180 %`) los **7 elementos del HUD**: **Reloj**, **Vida y Stamina**, **Oxígeno**, **Arma / Filo**, **Equipo**, **Mapa** y **Objetos**.
 - **🏹 Mecánicas Modernas Opcionales en `Sistemas`:**
   - **Beber al andar (`Drink & Walk`):** camina o nada lentamente mientras consumes pociones y bebidas.
   - **Ballesta móvil (`Mobile Bowgun`, estilo MH Rise):** apuntado sobre el hombro manteniendo `R` con retícula centrada, movimiento al disparar y recargar con animación de caminata de ballesta (`1004`/`1053`), transición suave en la columna y giro natural sin girar sobre el propio eje.
@@ -107,18 +116,18 @@ Este proyecto es una bifurcación y extensión directa del trabajo de otros desa
 ## 📲 Instalación
 
 ### 🪟 Windows (x64 Portable — Crossplay completo)
-1. Dirígete a la sección de **[Releases](https://github.com/Kiridor123/Project-Moga/releases)** y descarga `Project-Moga-Windows-v1.8-x64.zip`.
+1. Dirígete a la sección de **[Releases](https://github.com/Kiridor123/Project-Moga/releases)** y descarga `Project-Moga-Windows-v1.8.5-x64.zip`.
 2. Descomprime el archivo ZIP en la carpeta de tu preferencia.
 3. Ejecuta `ProjectMoga.exe` y selecciona tu copia legal de *Monster Hunter Tri* (`.rvz` o `.iso` PAL `RMHP08`).
-4. Abre el menú de opciones del port desde **Select (`-`) → `Opcs.`** en partida o con **`F1`** (incluye servidor online, mando, teclado, gráficos, sistemas, editor de HUD y logros).
+4. Abre el menú de opciones del port desde **Select (`-`) → `Opcs.`** en partida (incluye en Online con `[L] Opcs.` o carrusel de pestañas).
 
 ### 🐧 Linux (x86_64 AppImage — compatible con `glibc 2.31+`)
-1. Descarga `Project-Moga-Linux-v1.8-x86_64.AppImage` desde **[Releases](https://github.com/Kiridor123/Project-Moga/releases)**.
-2. Dale permisos de ejecución (`chmod +x Project-Moga-Linux-v1.8-x86_64.AppImage`) y ejecútalo.
+1. Descarga `Project-Moga-Linux-v1.8.5-x86_64.AppImage` desde **[Releases](https://github.com/Kiridor123/Project-Moga/releases)**.
+2. Dale permisos de ejecución (`chmod +x Project-Moga-Linux-v1.8.5-x86_64.AppImage`) y ejecútalo.
 3. Selecciona tu copia legal de *Monster Hunter Tri* (`.rvz` / `.iso` PAL `RMHP08`) cuando se solicite.
 
 ### 📱 Android (ARM64)
-1. Dirígete a la sección de **[Releases](https://github.com/Kiridor123/Project-Moga/releases)** y descarga `Project-Moga-Android-v1.8-arm64.apk`.
+1. Dirígete a la sección de **[Releases](https://github.com/Kiridor123/Project-Moga/releases)** y descarga `Project-Moga-Android-v1.8.5-arm64.apk`.
 2. Instálalo en tu dispositivo Android (permite fuentes desconocidas si tu navegador lo solicita).
 3. Abre **Project Moga**. En la pantalla de bienvenida, selecciona tu copia legal de *Monster Hunter Tri* (`.iso` o `.rvz`, versión europea `RMHP08`).
 4. ¡A cazar!
@@ -140,13 +149,13 @@ Este proyecto es una bifurcación y extensión directa del trabajo de otros desa
 ```bash
 ./scripts/build-windows.sh
 ```
-Genera `release/Project-Moga-Windows-v1.8-x64.zip`.
+Genera `release/Project-Moga-Windows-v1.8.5-x64.zip`.
 
 ### Linux x86_64 AppImage (contenedor Debian 11 / `glibc 2.31`)
 ```bash
 ./scripts/build-linux-appimage.sh
 ```
-Genera `release/Project-Moga-Linux-v1.8-x86_64.AppImage`.
+Genera `release/Project-Moga-Linux-v1.8.5-x86_64.AppImage`.
 
 ### Android ARM64 APK
 ```bash

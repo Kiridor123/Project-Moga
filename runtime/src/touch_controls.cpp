@@ -545,6 +545,11 @@ public:
 
         // Gameplay: Target camera badge tap (floating gear icon hidden — port options live in Select (-) "Opcs.")
         (void)gearHidden;
+#ifdef __ANDROID__
+        if (TryTapAndroidTouchToggle(px, py)) {
+            return;
+        }
+#endif
         if (TryTapTargetBadge(px, py)) {
             return;
         }
@@ -772,6 +777,11 @@ public:
             }
         }
         (void)gearHidden;
+#ifdef __ANDROID__
+        if (TryTapAndroidTouchToggle(px, py)) {
+            return;
+        }
+#endif
         if (TryTapTargetBadge(px, py)) {
             return;
         }
@@ -914,10 +924,6 @@ public:
             if (btn.isPressed && IsButtonActive(btn)) {
                 *buttons |= btn.mask;
             }
-        }
-
-        if (*buttons) {
-            LOGI("UpdateSample buttons active: 0x%04x", *buttons);
         }
 
         if (m_leftFingerId >= 0) {
@@ -1377,6 +1383,9 @@ public:
                 RenderFpsHud();
                 RenderTargetCameraBadges();
             }
+#ifdef __ANDROID__
+            RenderAndroidTouchToggle();
+#endif
         }
 
         RenderTitleLanguageOption();
@@ -2399,17 +2408,27 @@ private:
         }
 
         // =========================================================================
-        // 3. MONSTER HUNTER WILDS WEAPON SHARPNESS BLADE (Melee Weapons Only)
+        // 3. MONSTER HUNTER WILDS WEAPON SHARPNESS BLADE (Melee Weapons Only — follows HudLayout::Weapon!)
         // =========================================================================
-        float nextBelowY = stamY + stamH + 7.5f * H;
         if (!s.isBowgun) {
-            const float sharpY = stamY + stamH + 7.5f * H;
-            const float sharpX = baseX;
-            const float bladeH = 14.5f * H;
-            const float hiltW  = 19.5f * H;
-            const float bladeW = 88.0f * H;
+            const auto wpT = HudLayout::GetTransform(HudLayout::Weapon);
+            const float wpScale = wpT.scale;
+            const float Hw = (vpH / 720.0f) * wpScale;
+
+            // Default directly under the unmoved Stamina bar, then apply HudLayout::Weapon offset & scale!
+            const float baseUnitH = vpH / 720.0f;
+            float shNx = s.hpNormX;
+            float shNy = s.hpNormY + ((16.0f + 5.5f + 11.0f + 7.5f) * baseUnitH) / vpH;
+            HudLayout::ApplyToNormalizedPoint(HudLayout::Weapon, shNx, shNy);
+
+            const float sharpX = vpX + shNx * vpW;
+            const float sharpY = vpY + shNy * vpH;
+            const float bladeH = 14.5f * Hw;
+            const float hiltW  = 19.5f * Hw;
+            const float bladeW = 88.0f * Hw;
             const float bladeX = sharpX + hiltW;
             const float midY   = sharpY + bladeH * 0.5f;
+            const float H      = Hw; // Scale blade bevels/clasps/glint cleanly by Weapon HUD scale!
 
             // MH Wilds sharpness tier palette: { topHighlight, coreFill, bottomShade, glowColor }
             struct SharpPalette { Color hi; Color core; Color lo; Color glow; };
@@ -2560,8 +2579,6 @@ private:
             const float guardX = bladeX - 1.2f * H;
             DrawDiamondClasp(guardX, midY, 3.6f * H, bladeH * 0.62f,
                              { 0.90f, 0.80f, 0.52f, 0.98f }, { 0.12f, 0.12f, 0.14f, 0.95f });
-
-            nextBelowY = sharpY + bladeH + 7.5f * H;
         }
 
         // =========================================================================
@@ -2708,20 +2725,18 @@ private:
         const auto targets = TargetCamera::GetActiveTargets();
         if (targets.empty()) return;
 
-        const auto noticeT = HudLayout::GetTransform(HudLayout::Notices);
-        const float nScale = noticeT.scale;
         const uint32_t focusedWork = TargetCamera::GetFocusedWork();
-        const float pillH = m_unit * 0.052f * nScale;
+        const float pillH = m_unit * 0.052f;
         const float margin = m_unit * 0.025f;
-        const float gap = m_unit * 0.012f * nScale;
+        const float gap = m_unit * 0.012f;
 
-        float startX = margin + noticeT.offsetX * float(m_width);
+        float startX = margin;
         if (m_showFpsHud) {
             const float temp = GetDeviceTemperature();
             const float fpsW = (temp > 0.0f) ? (m_unit * 0.22f) : (m_unit * 0.16f);
-            startX = margin + fpsW + gap + noticeT.offsetX * float(m_width);
+            startX = margin + fpsW + gap;
         }
-        const float badgeY = float(m_height) - pillH - margin + noticeT.offsetY * float(m_height);
+        const float badgeY = float(m_height) - pillH - margin;
         const float fontSize = pillH * 0.48f;
         const float iconR = pillH * 0.34f;
         float curX = startX;
@@ -2890,6 +2905,96 @@ private:
         RenderFpsHud();
         RenderTargetCameraBadges();
     }
+
+#ifdef __ANDROID__
+    bool IsAndroidTouchToggleAvailable() const {
+        if (m_width <= 0 || m_height <= 0) return false;
+        if (m_editMode || m_hudEditMode || m_skinEditMode || m_menuOpen ||
+            m_gamepadMappingOpen || m_keyboardMappingOpen || m_achievementsModalOpen ||
+            m_folderPickerOpen || m_nativeDialogWaiting || m_ipEditModalOpen ||
+            m_langSubmenuOpen || AndroidKeyboard_IsImeShowing() ||
+            LayeredArmor::IsMenuOpen() || IsStartPortMenuActive()) {
+            return false;
+        }
+        return true;
+    }
+
+    void GetAndroidTouchToggleRect(float* outX, float* outY, float* outW, float* outH) const {
+        const float S = UiScale();
+        const float w = 36.0f * S;
+        const float h = 30.0f * S;
+        const float marginX = 10.0f * S;
+        const float marginY = 10.0f * S;
+        *outX = float(m_width) - marginX - w;
+        *outY = marginY;
+        *outW = w;
+        *outH = h;
+    }
+
+    bool TryTapAndroidTouchToggle(float px, float py) {
+        if (!IsAndroidTouchToggleAvailable()) return false;
+        float x, y, w, h;
+        GetAndroidTouchToggleRect(&x, &y, &w, &h);
+        const float pad = 8.0f * UiScale();
+        if (px < x - pad || px > x + w + pad || py < y - pad || py > y + h + pad) {
+            return false;
+        }
+        m_touchVisible = !m_touchVisible;
+        if (!m_touchVisible) {
+            for (auto& btn : m_buttons) {
+                btn.isPressed = false;
+                btn.fingerId = -1;
+            }
+            m_leftFingerId = -1;
+            m_leftX = 0;
+            m_leftY = 0;
+            m_leftStickPos = m_leftStickCenter;
+        }
+        SaveSettings();
+        return true;
+    }
+
+    void RenderAndroidTouchToggle() {
+        if (!IsAndroidTouchToggleAvailable()) return;
+        float x, y, w, h;
+        GetAndroidTouchToggleRect(&x, &y, &w, &h);
+        const float S = UiScale();
+        const float cx = x + w * 0.5f;
+        const float cy = y + h * 0.5f;
+
+        // Subtle translucent dark pill when visible; brighter cyan border + red slash when hidden
+        // so Android users without a physical gamepad can always re-enable on-screen controls.
+        const float alpha = m_touchVisible ? 0.42f : 0.68f;
+        const Color fill   = { 0.04f, 0.11f, 0.16f, alpha };
+        const Color border = m_touchVisible
+            ? Color{ 0.55f, 0.78f, 0.88f, 0.55f }
+            : Color{ 0.25f, 0.90f, 1.00f, 0.90f };
+        const Color iconCol = m_touchVisible
+            ? Color{ 0.92f, 0.96f, 1.00f, 0.82f }
+            : Color{ 0.65f, 0.88f, 0.96f, 0.78f };
+
+        DrawRoundedRect(x, y, w, h, 8.0f * S, fill, border);
+
+        // Miniature gamepad icon: body + D-pad (+) on left + 2 action dots on right
+        const float gw = 20.0f * S;
+        const float gh = 12.0f * S;
+        DrawRoundedRect(cx - gw * 0.5f, cy - gh * 0.5f, gw, gh, 4.0f * S,
+                        { iconCol.r, iconCol.g, iconCol.b, iconCol.a * 0.22f }, iconCol);
+        const float dpx = cx - 4.6f * S;
+        const float arm = 2.6f * S;
+        const float thk = 1.3f * S;
+        DrawRectSolid(dpx - arm, cy - thk * 0.5f, arm * 2.0f, thk, iconCol);
+        DrawRectSolid(dpx - thk * 0.5f, cy - arm, thk, arm * 2.0f, iconCol);
+        DrawAADisc(cx + 3.6f * S, cy + 1.4f * S, 1.45f * S, iconCol, iconCol, 0.0f);
+        DrawAADisc(cx + 6.4f * S, cy - 1.4f * S, 1.45f * S, iconCol, iconCol, 0.0f);
+
+        if (!m_touchVisible) {
+            const Color slashCol = { 1.00f, 0.42f, 0.36f, 0.92f };
+            DrawSegment(cx - 9.5f * S, cy + 7.5f * S, cx + 9.5f * S, cy - 7.5f * S,
+                        1.15f * S, slashCol, slashCol);
+        }
+    }
+#endif
 
     inline const char* Tr(const char* es, const char* en) const {
         return (m_menuLang == 1) ? en : es;
@@ -7531,6 +7636,9 @@ private:
         m_portReturnMode = returnMode;
         m_portMenuMode = 0;
         m_hudEditMode = true;
+        if (m_selectedHudElement < 0 || m_selectedHudElement >= HudLayout::Count) {
+            m_selectedHudElement = 0;
+        }
         m_hudDragging = false;
         m_hudDragFingerId = -1;
         m_modalOpenedAtMs = NowMs();
@@ -7804,9 +7912,9 @@ private:
             if (m_leftX >  18) right = true;
         }
 
-        // Release guard after leaving Opcs. back to a native tab so Left/Right/B doesn't bleed into MH3
+        // Release guard after leaving Opcs. back to a native tab so Left/Right/B/L doesn't bleed into MH3
         if (m_portMenuWaitRelease) {
-            if ((!left && !right && !b && !a && !startBtn) || NowMs() >= m_portMenuGuardUntilMs) {
+            if ((!left && !right && !b && !a && !startBtn && !lBtn) || NowMs() >= m_portMenuGuardUntilMs) {
                 m_portMenuWaitRelease = false;
             }
             lastUp = up; lastDown = down; lastLeft = left; lastRight = right;
@@ -7817,36 +7925,45 @@ private:
         const int lastNativeTab = std::max(1, st.tabCount - 1);
 
         if (m_portMenuMode == 0) {
-            // Only offline/quest 2-tab mode (Cazador | Info) adds "Opcs." in slot 2
-            if (st.tabCount == 2) {
-                if (m_portMenuPrevNativeTab < 0) {
-                    m_portMenuPrevNativeTab = st.nativeTab;
-                }
+            // Works in BOTH offline/quest 2-tab mode (Cazador | Info | Opcs.)
+            // AND Online Loc Lac 3-tab carousel mode (Cazador | Info | Online | > Opcs. + [L] shortcut)
+            if (m_portMenuPrevNativeTab < 0) {
+                m_portMenuPrevNativeTab = st.nativeTab;
+            }
+            if (st.tabCount >= 3 && lBtn && !lastL) {
+                m_portMenuOnlineReturnTab = std::clamp(st.nativeTab, 0, lastNativeTab);
+                m_portMenuMode = 1;
+                m_portMenuCursor = 0;
+                StartPortMenu::QueueSound(6);
+            } else if (right && !lastRight) {
                 // Check ONLY m_portMenuPrevNativeTab (the steady-state tab BEFORE this press!)
-                // so Info->Cazador on Left NEVER bounces back to Opcs., and Cazador->Info on Right
-                // NEVER skips directly to Opcs.!
-                if (right && !lastRight) {
-                    if (m_portMenuPrevNativeTab == lastNativeTab) {
-                        m_portMenuMode = 1;
-                        m_portMenuCursor = 0;
-                        StartPortMenu::RequestNativeTab(lastNativeTab);
-                        StartPortMenu::QueueSound(6);
-                    }
-                } else if (left && !lastLeft) {
-                    if (m_portMenuPrevNativeTab == 0) {
-                        m_portMenuMode = 1;
-                        m_portMenuCursor = 0;
-                        StartPortMenu::RequestNativeTab(lastNativeTab);
-                        StartPortMenu::QueueSound(6);
-                    }
-                } else if (!left && !right) {
-                    m_portMenuPrevNativeTab = st.nativeTab;
+                // so cycling native tabs NEVER skips directly to Opcs.
+                if (m_portMenuPrevNativeTab == lastNativeTab) {
+                    m_portMenuOnlineReturnTab = lastNativeTab;
+                    m_portMenuMode = 1;
+                    m_portMenuCursor = 0;
+                    StartPortMenu::RequestNativeTab(lastNativeTab);
+                    StartPortMenu::QueueSound(6);
                 }
+            } else if (left && !lastLeft) {
+                if (m_portMenuPrevNativeTab == 0) {
+                    m_portMenuOnlineReturnTab = 0;
+                    m_portMenuMode = 1;
+                    m_portMenuCursor = 0;
+                    StartPortMenu::RequestNativeTab(lastNativeTab);
+                    StartPortMenu::QueueSound(6);
+                }
+            } else if (!left && !right) {
+                m_portMenuPrevNativeTab = st.nativeTab;
             }
         } else if (m_portMenuMode == 1) {
-            // On "Opcs." tab (Row 0 = Gráficos, Row 1 = Sistemas, Row 2 = Controles, Row 3 = Logros)
+            // On "Opcs." tab (Row 0 = Gráficos, Row 1 = Sistemas, Row 2 = Controles, Row 3 = Logros, Row 4 = Guardado)
             constexpr int kOpcsRowCount = StartPortMenu::kOpcsRowCount;
-            if (left && !lastLeft) {
+            if (st.tabCount >= 3 && lBtn && !lastL) {
+                const int retTab = std::clamp(m_portMenuOnlineReturnTab, 0, lastNativeTab);
+                StartPortMenu::RequestNativeTab(retTab);
+                ExitPortMenuToTab(retTab, 6);
+            } else if (left && !lastLeft) {
                 StartPortMenu::RequestNativeTab(lastNativeTab);
                 ExitPortMenuToTab(lastNativeTab, 6);
             } else if (right && !lastRight) {
@@ -8072,33 +8189,59 @@ private:
         // Push state to MH3's native game-thread UI renderer (100% original game textures & font!)
         PushStartPortMenuContext();
 
-        if (st.tabCount != 2) return;
-
         // Register invisible mouse/touch hit zones aligned to MH3's native sprite rects
-        if (m_portMenuMode == 0 && st.opcsTab.valid) {
-            const float ox = vpX + st.opcsTab.x * vpW;
-            const float oy = vpY + st.opcsTab.y * vpH;
-            const float ow = st.opcsTab.w * vpW;
-            const float oh = st.opcsTab.h * vpH * 0.65f;
-            m_opcsTabHitX = ox; m_opcsTabHitY = oy; m_opcsTabHitW = ow; m_opcsTabHitH = oh;
-            RegisterHitZone(ox, oy, ow, oh, [this]() {
-                m_portMenuMode = 1;
-                m_portMenuCursor = 0;
-                StartPortMenu::QueueSound(6);
-            });
+        if (m_portMenuMode == 0) {
+            if (st.tabCount == 2 && st.opcsTab.valid) {
+                const float ox = vpX + st.opcsTab.x * vpW;
+                const float oy = vpY + st.opcsTab.y * vpH;
+                const float ow = st.opcsTab.w * vpW;
+                const float oh = st.opcsTab.h * vpH * 0.65f;
+                m_opcsTabHitX = ox; m_opcsTabHitY = oy; m_opcsTabHitW = ow; m_opcsTabHitH = oh;
+                RegisterHitZone(ox, oy, ow, oh, [this]() {
+                    m_portMenuMode = 1;
+                    m_portMenuCursor = 0;
+                    StartPortMenu::QueueSound(6);
+                });
+            } else if (st.tabCount >= 3 && st.onlineOpcsBtn.valid) {
+                // Online Loc Lac: tap/click the native "[L] Opcs." button directly under descBox (581)
+                const float ox = vpX + st.onlineOpcsBtn.x * vpW;
+                const float oy = vpY + st.onlineOpcsBtn.y * vpH;
+                const float ow = st.onlineOpcsBtn.w * vpW;
+                const float oh = st.onlineOpcsBtn.h * vpH;
+                m_opcsTabHitX = ox; m_opcsTabHitY = oy; m_opcsTabHitW = ow; m_opcsTabHitH = oh;
+                const int curTab = st.nativeTab;
+                RegisterHitZone(ox, oy, ow, oh, [this, curTab]() {
+                    m_portMenuOnlineReturnTab = std::clamp(curTab, 0, 2);
+                    m_portMenuMode = 1;
+                    m_portMenuCursor = 0;
+                    StartPortMenu::QueueSound(6);
+                });
+            }
         } else if (m_portMenuMode == 1) {
+            const int tab0Target = (st.tabCount >= 3) ? 1 : 0; // Online carousel slot 0 = Info (1); offline = Cazador (0)
+            const int tab1Target = (st.tabCount >= 3) ? 2 : 1; // Online carousel slot 1 = Online (2); offline = Info (1)
             if (st.cazTab.valid) {
                 RegisterHitZone(vpX + st.cazTab.x * vpW, vpY + st.cazTab.y * vpH,
-                                st.cazTab.w * vpW, st.cazTab.h * vpH * 0.65f, [this]() {
-                    StartPortMenu::RequestNativeTab(0);
-                    ExitPortMenuToTab(0, 6);
+                                st.cazTab.w * vpW, st.cazTab.h * vpH * 0.65f, [this, tab0Target]() {
+                    StartPortMenu::RequestNativeTab(tab0Target);
+                    ExitPortMenuToTab(tab0Target, 6);
                 });
+                // Online carousel: tapping the golden "<" left of Info jumps straight to Cazador (0)
+                if (st.tabCount >= 3 && st.frameBox.valid) {
+                    const float ax = vpX + st.frameBox.x * vpW;
+                    const float aw = std::max(12.0f, (st.cazTab.x - st.frameBox.x) * vpW);
+                    RegisterHitZone(ax, vpY + st.cazTab.y * vpH,
+                                    aw, st.cazTab.h * vpH * 0.65f, [this]() {
+                        StartPortMenu::RequestNativeTab(0);
+                        ExitPortMenuToTab(0, 6);
+                    });
+                }
             }
             if (st.infoTab.valid) {
                 RegisterHitZone(vpX + st.infoTab.x * vpW, vpY + st.infoTab.y * vpH,
-                                st.infoTab.w * vpW, st.infoTab.h * vpH * 0.65f, [this]() {
-                    StartPortMenu::RequestNativeTab(1);
-                    ExitPortMenuToTab(1, 6);
+                                st.infoTab.w * vpW, st.infoTab.h * vpH * 0.65f, [this, tab1Target]() {
+                    StartPortMenu::RequestNativeTab(tab1Target);
+                    ExitPortMenuToTab(tab1Target, 6);
                 });
             }
             if (st.row0.valid) {
@@ -8903,6 +9046,7 @@ private:
     std::string m_saveToastMsg;
     int64_t m_saveToastUntilMs = 0;
     int m_portMenuPrevNativeTab = 0; // tracks steady-state MH3 native tab before Left/Right edge
+    int m_portMenuOnlineReturnTab = 2; // remembers which Online tab [L] opened Opcs. from
     bool m_portMenuWaitRelease = false;
     int64_t m_portMenuGuardUntilMs = 0;
     float m_opcsTabHitX = 0.0f;

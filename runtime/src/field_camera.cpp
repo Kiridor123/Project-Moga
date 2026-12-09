@@ -300,51 +300,17 @@ static void FieldCameraUpdatePort(CpuContext* ctx) {
         }
     }
 
-    // Pitch levelling, by GameStep::Share of the original's amount a step.
+    // Automatic vertical pitch-leveling (drifting back to 0° after 1s / underwater ledge auto-tilt)
+    // is intentionally disabled so the camera holds the exact vertical angle set by the player.
+    // Explicit underwater L-button pitch snap (kPitchSnap == 1) still eases cleanly.
     uint32_t pitchShift = 2;
     Memory::Write8(cam + kLookUp, 0);
-    const bool manual = Memory::Read8(cam + kManualPitch) != 0 || Memory::Read8(cam + kPitchHold) != 0;
 
     if (Memory::Read8(plw + kPlwState) == 3 && (game.Call<OptionConfig>({Memory::Read8(plw + kPlwPlayer), 10}) & 0xFF) == 1 && Memory::Read8(cam + kPitchSnap) == 1) {
         pitchShift = 3;
     } else if (Memory::Read8(plw + kPlwState) == 3 && game.Call<LookingUp>({plw}) != 0) {
-        if (!manual) {
-            Memory::Write8(cam + kLookUp, 1);
-            const uint32_t step = uint32_t(GameStep::Share(Memory::Read8(cam + kFast) == 0 ? 48 : 144));
-            const uint32_t pitch = R32(cam + kPitchTarget);
-
-            if (int16_t(pitch) < -0x1000) {
-                W32(cam + kPitchTarget, pitch + step);
-
-                if (int16_t(pitch + step) > -0x1000) {
-                    W32(cam + kPitchTarget, 0xF000);
-                    Memory::Write8(cam + kLookUp, 2);
-                }
-            } else {
-                W32(cam + kPitchTarget, pitch - step);
-
-                if (int16_t(pitch - step) < -0x1000) {
-                    W32(cam + kPitchTarget, 0xF000);
-                    Memory::Write8(cam + kLookUp, 2);
-                }
-            }
-        }
-
         W32(cam + kTiltTarget, 0);
     } else {
-        if (!manual) {
-            const uint32_t step = uint32_t(GameStep::Share(Memory::Read8(cam + kFast) == 0 ? 10 : 30));
-            const uint32_t pitch = R32(cam + kPitchTarget);
-            const int16_t angle = int16_t(pitch);
-
-            if (angle > 0)
-                W32(cam + kPitchTarget, (pitch - std::min<uint32_t>(uint32_t(angle), step)) & 0xFFFF);
-            else if (angle < 0)
-                W32(cam + kPitchTarget, (pitch + std::min<uint32_t>(uint32_t(-angle), step)) & 0xFFFF);
-
-            pitchShift = 2;
-        }
-
         if (act(0, 27) == 0 && act(1, 18) == 0 && Memory::Read8(plw + kPlwAction) != 4)
             W32(cam + kTiltTarget, 0);
     }

@@ -15,14 +15,13 @@ namespace HudLayout {
 
 enum Element : int {
     Clock         = 0, // Quest Clock (PartA 0x802E7228)
-    HealthStamina = 1, // Health + Stamina (+ Sharpness in WildsHud / PartB 0x802E8004)
+    HealthStamina = 1, // Health + Stamina (WildsHud HP+Stamina / vanilla PartB 0x802E8004)
     Oxygen        = 2, // Vertical Oxygen bar (WildsHud; follows HealthStamina in vanilla PartB)
-    Weapon        = 3, // Weapon / Sharpness / Bowgun / LS / SA gauge (Clock 0x802EC764)
-    Party         = 4, // Party members / Cha-Cha (PartC 0x802ED4E4)
-    Minimap       = 5, // Area Minimap (Map 0x802EE890)
-    Items         = 6, // Item Pouch & Ammo Selector (Items 0x802EA3A0 + AltD)
-    Notices       = 7, // Notifications / Player status / Target badges (Player/Late/Finish)
-    Count         = 8
+    Weapon        = 3, // Weapon / Sharpness / Bowgun / LS / SA gauge (Clock 0x802EC764 + Wilds Blade)
+    Party         = 4, // Party members / Cha-Cha / Online players (PartC 0x802ED4E4)
+    Minimap       = 5, // Area Minimap (0x802E8EC8 + deferred markers 0x802EA3A0)
+    Items         = 6, // Item Pouch & Ammo Selector (0x802EE6C0 + 0x802EDD48 + item text)
+    Count         = 7
 };
 
 struct Transform {
