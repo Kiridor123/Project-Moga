@@ -13,8 +13,8 @@
 // negates y (Aurora's aur_position) because its render targets are bottom-up;
 // GXM's viewport already maps y downward, so its programs keep y (as the old
 // converted programs did), which also keeps the guest's winding for culling.
-// Fog eye depth is linear in eye space, so it is computed per vertex and
-// interpolated exactly; the fragment only applies the curve.
+// By default fog is evaluated per vertex. Wii Accurate on GLES instead
+// interpolates clip z and w and applies GX fog after shading each fragment.
 //
 // Blocks: Draw (vertex, binding 0 / vertex BUFFER[0]), Scene (both, binding 1 /
 // BUFFER[1]), Palette (mesh vertex, binding 2 / vertex BUFFER[2]), Shade
@@ -58,6 +58,17 @@ layout(std140) uniform Scene {
     vec4 fog_curve;
     vec4 fog_shape;
 } scene;
+
+float fog_amount(float ze) {
+    float f = clamp(ze - scene.fog.z, 0.0, 1.0);
+#if defined(LINEAR_FOG) && LINEAR_FOG
+    return f;
+#else
+    float g = scene.fog_curve.x + scene.fog_curve.y * f;
+    g = mix(g, g * g, scene.fog_curve.z);
+    return clamp(scene.fog_curve.w * f + scene.fog_shape.x + scene.fog_shape.y * exp2(-8.0 * g), 0.0, 1.0);
+#endif
+}
 )GLSL";
 
 constexpr const char* GlslDraw = R"GLSL(
@@ -210,8 +221,9 @@ vec4 light_channel(vec3 position, vec3 normal, vec4 vertex) {
     vec4 result = vec4(material, material_alpha);
 #if LIT == 1
     // channel.x packs the active light indices, one per nibble.
+    // Wii Accurate evaluates exact GX vertex-to-light vectors even for far lights.
     vec3 ambient = (bits & 8) != 0 ? vertex.rgb : draw.channel_ambient.rgb;
-    if ((draw.channel.w & 0x10000) != 0) {
+    if ((draw.channel.w & 0x10000) != 0 && scene.fog_shape.w == 0.0) {
         for (int n = 0; n < LIGHTS; ++n)
             ambient += far_light((draw.channel.x >> (4 * n)) & 7, normal);
     } else {
@@ -237,23 +249,6 @@ vec4 light_channel(vec3 position, vec3 normal, vec4 vertex) {
 #endif
     return result;
 }
-// clip uses the GX convention: z in [0, w], reversed depth.
-float fog_distance(vec4 clip) {
-    float depth = 1.0 - clip.z / clip.w;
-    float ze = scene.fog_shape.z != 0.0 ? scene.fog.x * depth : scene.fog.x / (scene.fog.y - depth * scene.fog.w);
-    return ze - scene.fog.z;
-}
-
-// The fog amount at a vertex (the curve of its clamped distance; a linear
-// curve is the distance itself), which the fragment blends by as
-// interpolated. Exact for linear fog wherever a triangle's corners are all
-// inside the fog range; across its ends the clamp is taken at the corners.
-float fog_amount(vec4 clip) {
-    float f = clamp(fog_distance(clip), 0.0, 1.0);
-    float g = scene.fog_curve.x + scene.fog_curve.y * f;
-    g = mix(g, g * g, scene.fog_curve.z);
-    return clamp(scene.fog_curve.w * f + scene.fog_shape.x + scene.fog_shape.y * exp2(-8.0 * g), 0.0, 1.0);
-}
 
 // The fog blend as the fragment takes it (v_fog): f times the fog colour and
 // 1 - f, one multiply-add there. For the pure modulate fragment
@@ -262,7 +257,14 @@ float fog_amount(vec4 clip) {
 // fog. That is approximate: the triangle interpolates the colour's product
 // with 1 - f instead of multiplying the interpolated values.
 vec4 fog_blend(vec4 clip, inout vec4 color) {
-    float f = fog_amount(clip);
+    // Interpolate both components before division. Folding fog into the
+    // colour here would apply it twice in pure modulate draws.
+    if (scene.fog_shape.w != 0.0)
+        return vec4(clip.zw, 0.0, 0.0);
+
+    float depth = 1.0 - clip.z / clip.w;
+    float ze = scene.fog_shape.z != 0.0 ? scene.fog.x * depth : scene.fog.x / (scene.fog.y - depth * scene.fog.w);
+    float f = fog_amount(ze);
     vec4 blend = vec4(f * scene.fog_color.rgb, 1.0 - f);
 
     if ((draw.channel.w & 0x20000) != 0) {
@@ -554,8 +556,7 @@ void main() {
     t2 = texture(u_texture2, v_uv2, TEXTURE_BIAS.z);
 #endif
 #if MODULATE && PURE_MODULATE && FOG
-    // The vertices folded the fog blend into the colour (fog_blend).
-    vec4 result = t0 * v_color0 + v_fog;
+    vec4 result = t0 * v_color0;
 #elif MODULATE && PURE_MODULATE
     vec4 result;
     result.rg = clamp(t0.rg * v_color0.rg, 0.0, 1.0);
@@ -611,9 +612,30 @@ void main() {
     if (result.a < ALPHA_RANGE.x || result.a >= ALPHA_RANGE.y)
         discard;
 #endif
-#if FOG && !(MODULATE && PURE_MODULATE)
-    // f times the fog colour and 1 - f, as the vertices computed them (fog_blend).
-    result.rgb = result.rgb * v_fog.w + v_fog.rgb;
+#if FOG
+    if (scene.fog_shape.w != 0.0) {
+        // GX depth is reversed in the port. Shift the 24-bit integer Z
+        // before the perspective divide, then blend RGB with a 0..256 weight.
+        float depth = v_fog.y != 0.0 ? clamp(1.0 - v_fog.x / v_fog.y, 0.0, 1.0) : 0.0;
+        float z = min(round(depth * 16777216.0), 16777215.0);
+        float ze;
+        if (scene.fog_shape.z != 0.0) {
+            ze = scene.fog.x * (z / 16777216.0);
+        } else {
+            float denom = scene.fog.y - floor(z * (scene.fog.w / 16777216.0));
+            ze = scene.fog.x == 0.0 ? 0.0 : denom > 0.0 ? scene.fog.x / denom : (scene.fog.x > 0.0 ? 1e20 : -1e20);
+        }
+        float weight = round(fog_amount(ze) * 256.0);
+        vec3 color = round(clamp(result.rgb, 0.0, 1.0) * 255.0);
+        vec3 fog = round(scene.fog_color.rgb * 255.0);
+        result.rgb = floor((color * (256.0 - weight) + fog * weight) / 256.0) / 255.0;
+    } else {
+#if MODULATE && PURE_MODULATE
+        result.rgb += v_fog.rgb;
+#else
+        result.rgb = result.rgb * v_fog.w + v_fog.rgb;
+#endif
+    }
 #endif
 #if TARGET_ALPHA_ONE
     result.a = 1.0;

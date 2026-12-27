@@ -123,9 +123,10 @@ enum {
 #define MH3_SHADE_FRAGMENT_BYTES(model) \
     (48u + ((model) == MH3_SHADE_MODULATE ? (uint32_t)sizeof(mh3_shade_modulate) : (model) == MH3_SHADE_LAYERS ? (uint32_t)sizeof(mh3_shade_layers) : (uint32_t)sizeof(mh3_shade_basic)))
 #define MH3_SHADE_DRAW_BYTES(model) (MH3_SHADE_FRAGMENT_OFFSET + MH3_SHADE_FRAGMENT_BYTES(model))
-/* Per vertex ze = fog.x / (fog.y - depth * fog.w) (perspective; fog.x = a * 2^24,
- * fog.w = 2^(24 - shift)) or fog.x * depth (shape.z set: orthographic); the
- * varying is ze - fog.z. Fragment amount = curve.w * f + shape.x + shape.y *
+/* ze = fog.x / (fog.y - depth * fog.w) (perspective; fog.x = a * 2^24,
+ * fog.w = 2^(24 - shift)) or fog.x * depth (shape.z set: orthographic).
+ * GLES uses shape.w to evaluate fog per pixel instead of per vertex.
+ * Amount = curve.w * f + shape.x + shape.y *
  * exp2(-8 g), g = curve.x + curve.y * f squared when curve.z is set. */
 typedef struct mh3_shade_scene {
     mh3_shader_light lights[8];

@@ -14,6 +14,7 @@
 #include "../native/adapters/model_material_bridge.h"
 #include <algorithm>
 #include <aurora/aurora.h>
+#include <aurora/native_scene_feedback.hpp>
 #include <aurora/native_texture.hpp>
 #include "gl/gl.hpp"
 #include "native_shader_source.h"
@@ -291,7 +292,8 @@ const mh3_shade_scene& ShadeScene(uint64_t& upload) {
     const float width = GetNativeDrawState(NativeOwner::Render).viewport[2];
     const uint32_t revision = nativeStateRevision[unsigned(NativeOwner::Render)][NATIVE_STATE_LIGHTING];
 
-    if (shade.built != revision || shade.width != width) {
+    const float pixelFog = aurora_get_bloom_level() == aurora::WiiAccurate ? 1.f : 0.f;
+    if (shade.built != revision || shade.width != width || shade.scene.fog_shape[3] != pixelFog) {
         auto& scene = shade.scene;
         std::memset(&scene, 0, sizeof scene);
 
@@ -305,6 +307,7 @@ const mh3_shade_scene& ShadeScene(uint64_t& upload) {
             Check(mh3_material_prepare_fog(&render.fogSource, width, &fog), "Native fog draw preparation");
 
         mh3_shade_fog(type, &fog, &scene);
+        scene.fog_shape[3] = pixelFog;
         shade.built = revision;
         shade.width = width;
         ++shade.upload;

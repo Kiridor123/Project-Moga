@@ -45,7 +45,7 @@ struct RenderContext {
     bool vsync = true;
     bool showFps = true;
     bool hdTextures = false;
-    int bloomLevel = 0;      // 0..3
+    int bloomLevel = 0;      // Bloom & fog preset
 
     // Sistemas (7 options)
     int langChoice = 0;      // 0=ES, 1=EN, 2=FR, 3=DE, 4=IT (drives Idioma + 5-lang menu text)

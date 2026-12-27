@@ -1,4 +1,5 @@
 #include "gfx/cg_shader.hpp"
+#include "gfx/native_scene_feedback_shaders.hpp"
 #include "gfx/port_capture.hpp"
 #include <cstdlib>
 #include <filesystem>
@@ -116,6 +117,10 @@ void main() {
 }
 )", Stage::Fragment);
   has(nested, "tex2D(src, tex2D(src, float2(0.5)).xy)");
+  const auto bright = convert(std::string(aurora::gfx::scene_feedback::shaders::Bright), Stage::Fragment);
+  has(bright, "if (scale.z != 0.0)");
+  check(bright.find("trunc(") == bright.npos && bright.find("fmod(") == bright.npos,
+        "Wii Accurate glare shader must stay portable to Cg without trunc/fmod");
   const auto scalar = aurora::gfx::cg::scalar_fragment(
     "float4 helper(){return float4(1.0);}\nfloat4 main(float4 x : WPOS) : COLOR0 {return helper();}\n");
   has(scalar, "helper(){return float4(1.0);}"); has(scalar, "__regformat float main"); has(scalar, "return (helper()).r;");

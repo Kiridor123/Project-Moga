@@ -5,6 +5,11 @@
 #include <vector>
 
 namespace aurora {
+// Persisted in the bloom field of MH3UI.graphics (0=Off, 1=Soft, 2=Wii Original, 3=Intense).
+// Wii Original restores Wii 0x80057354 glare, per-pixel GX fog, and exact far lights.
+inline constexpr int WiiAccurate = 2;
+inline constexpr int EffectPresetCount = 4;
+
 struct SceneCaptureParameters {
   std::array<float, 4> source{}; // logical top-left x/y/width/height
   uint32_t width = 0, height = 0, format = 6;

@@ -1,5 +1,6 @@
 // Native-integrated "Opcs." Select (-) Menu bridge & 100% native MH3 UI renderer (RMHP08).
 #include "start_port_menu.h"
+#include <aurora/native_scene_feedback.hpp>
 
 #include "disc_image.h"
 #include "guest_call.h"
@@ -623,25 +624,25 @@ void RenderNativeOverlay(GuestCall& call, uint32_t scratchBuf,
         const int rIdx = std::clamp(rctx.resolutionIndex, 0, 5);
         const int aIdx = std::clamp(rctx.aspectIndex, 0, 2);
         const int fIdx = std::clamp(rctx.fpsIndex, 0, 3);
-        const int bIdx = std::clamp(rctx.bloomLevel, 0, 3);
+        const int bIdx = std::clamp(rctx.bloomLevel, 0, aurora::EffectPresetCount - 1);
 
         static constexpr const char* kGfxLabels[5][7] = {
-            { "Resolución", "Aspecto", "Límite FPS", "V-Sync", "Contador FPS", "Texturas HD", "Bloom" },
-            { "Resolution", "Aspect", "FPS Limit", "V-Sync", "FPS Counter", "HD Textures", "Bloom" },
-            { "Résolution", "Format", "Limite FPS", "V-Sync", "Compteur FPS", "Textures HD", "Bloom" },
-            { "Auflösung", "Bildformat", "FPS-Limit", "V-Sync", "FPS-Anzeige", "HD-Texturen", "Bloom" },
-            { "Risoluzione", "Formato", "Limite FPS", "V-Sync", "Contatore FPS", "Texture HD", "Bloom" }
+            { "Resolución", "Aspecto", "Límite FPS", "V-Sync", "Contador FPS", "Texturas HD", "Efectos" },
+            { "Resolution", "Aspect", "FPS Limit", "V-Sync", "FPS Counter", "HD Textures", "Effects" },
+            { "Résolution", "Format", "Limite FPS", "V-Sync", "Compteur FPS", "Textures HD", "Effets" },
+            { "Auflösung", "Bildformat", "FPS-Limit", "V-Sync", "FPS-Anzeige", "HD-Texturen", "Effekte" },
+            { "Risoluzione", "Formato", "Limite FPS", "V-Sync", "Contatore FPS", "Texture HD", "Effetti" }
         };
         static constexpr const char* kResNative[5]  = { "Nativa", "Native", "Native", "Nativ", "Nativa" };
         static constexpr const char* kResBase[6]    = { "Wii 1x", "720p", "1080p", "1440p", "4K", "Nativa" };
         static constexpr const char* kAspFull[5]    = { "Completa", "Full", "Plein", "Vollbild", "Pieno" };
         static constexpr const char* kFpsVals[4]    = { "30 FPS", "60 FPS", "90 FPS", "120 FPS" };
-        static constexpr const char* kBloomVals[5][4] = {
-            { "No",  "Suave",  "Wii", "Intenso" },
-            { "Off", "Soft",   "Wii", "High"    },
-            { "Non", "Doux",   "Wii", "Fort"    },
-            { "Aus", "Sanft",  "Wii", "Stark"   },
-            { "No",  "Lieve",  "Wii", "Forte"   }
+        static constexpr const char* kBloomVals[5][aurora::EffectPresetCount] = {
+            { "No",  "Suave", "Wii", "Intenso" },
+            { "Off", "Soft",  "Wii", "High"    },
+            { "Non", "Doux",  "Wii", "Fort"    },
+            { "Aus", "Sanft", "Wii", "Stark"   },
+            { "No",  "Lieve", "Wii", "Forte"   }
         };
 
         const char* resVal = (rIdx == 5) ? kResNative[L] : kResBase[rIdx];
@@ -666,7 +667,7 @@ void RenderNativeOverlay(GuestCall& call, uint32_t scratchBuf,
                 "Sincronización vertical\npara evitar cortes.",
                 "Muestra el contador de\nFPS en pantalla.",
                 "Activa o desactiva las\ntexturas HD del pack.",
-                "Intensidad del brillo\nsolar y atmósfera Wii."
+                "Ajusta el brillo o usa\nbrillo y niebla de Wii."
             },
             { // EN
                 "Change internal render\nresolution of the port.",
@@ -675,7 +676,7 @@ void RenderNativeOverlay(GuestCall& call, uint32_t scratchBuf,
                 "Vertical sync to\nprevent screen tearing.",
                 "Show the live FPS\ncounter on screen.",
                 "Enable or disable\ncustom HD textures.",
-                "Wii-style sunlight\nbloom intensity."
+                "Set bloom or use Wii\nbloom and pixel fog."
             },
             { // FR
                 "Change la résolution\ninterne du port.",
@@ -684,7 +685,7 @@ void RenderNativeOverlay(GuestCall& call, uint32_t scratchBuf,
                 "Synchro verticale pour\néviter les coupures.",
                 "Affiche le compteur de\nFPS à l'écran.",
                 "Active ou désactive les\ntextures HD du pack.",
-                "Intensité du bloom et\natmosphère Wii."
+                "Intensité du bloom ou\nbloom et brume Wii."
             },
             { // DE
                 "Ändert die interne\nAuflösung des Ports.",
@@ -693,7 +694,7 @@ void RenderNativeOverlay(GuestCall& call, uint32_t scratchBuf,
                 "Vertikale Sync gegen\nBildreißen (Tearing).",
                 "Zeigt den FPS-Zähler\nauf dem Bildschirm.",
                 "HD-Texturpaket aktiv.\noder deaktivieren.",
-                "Intensität des Wii-\nLicht-Blooms."
+                "Bloom-Stärke oder Bloom\nund Nebel wie auf Wii."
             },
             { // IT
                 "Cambia la risoluzione\ninterna del port.",
@@ -702,7 +703,7 @@ void RenderNativeOverlay(GuestCall& call, uint32_t scratchBuf,
                 "Sincronia verticale per\nevitare tagli video.",
                 "Mostra il contatore di\nFPS su schermo.",
                 "Attiva o disattiva le\ntexture HD del pack.",
-                "Intensità del bloom\nsolare stile Wii."
+                "Intensità del bloom o\nbloom e nebbia Wii."
             }
         };
 

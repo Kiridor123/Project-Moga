@@ -22,6 +22,7 @@
 #include "disc_image.h"
 
 #include <SDL3/SDL.h>
+#include <aurora/native_scene_feedback.hpp>
 #include <GLES3/gl3.h>
 #include <png.h>
 #include <cmath>
@@ -3278,17 +3279,17 @@ private:
         }, 16.0f * S, { 0.12f, 0.36f, 0.46f, 0.95f }, { 0.25f, 0.78f, 0.96f, 1.0f });
         curY += c5H + gap;
 
-        // Card 6: Iluminación y Bloom (Resplandor solar)
+        // Card 6: Effects presets (Wii Original also enables per-pixel fog & exact far lights)
         float c6H = 138.0f * S;
         DrawModernCard(x, curY, w, c6H, S,
-                       Tr("Iluminación y Resplandor Solar (Bloom)", "Lighting & Sunlight Bloom"),
-                       Tr("Intensidad del resplandor atmosférico y luz solar estilo consola Wii",
-                          "Wii-style atmospheric sunlight glow and bloom intensity"));
+                       Tr("Efectos de luz y niebla", "Bloom & Fog"),
+                       Tr("Elige la intensidad del brillo o usa el brillo y la niebla por píxel de Wii.",
+                          "Choose bloom intensity or use Wii bloom and per-pixel fog."));
 
         const char* bloomLabels_es[] = { "Desactivado", "Suave", "Original (Wii)", "Intenso" };
         const char* bloomLabels_en[] = { "Disabled", "Soft", "Original (Wii)", "Intense" };
         const char* const* bloomLabels = (m_menuLang == 1) ? bloomLabels_en : bloomLabels_es;
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < aurora::EffectPresetCount; ++i) {
             float bx = x + 24.0f * S + float(i) * (fChipW + 12.0f * S);
             DrawInteractiveButton(bx, curY + 74.0f * S, fChipW, btnH, S, bloomLabels[i], (m_bloomLevel == i), [this, i]() {
                 m_bloomLevel = i;
@@ -6574,7 +6575,7 @@ private:
                 m_asyncShaders = (asyncShd != 0);
             }
             if (in >> bloomLvl) {
-                m_bloomLevel = std::clamp(bloomLvl, 0, 3);
+                m_bloomLevel = std::clamp(bloomLvl, 0, aurora::EffectPresetCount - 1);
             }
             int dummyAA = 0, camSens = 1;
             if (in >> dummyAA) {}
@@ -7848,8 +7849,8 @@ private:
                 aurora::gfx::texture_replacement::set_enabled(!cur);
                 break;
             }
-            case 6: // Bloom (0..3)
-                m_bloomLevel = (m_bloomLevel + 4 + delta) % 4;
+            case 6: // Bloom & fog preset
+                m_bloomLevel = (m_bloomLevel + aurora::EffectPresetCount + delta) % aurora::EffectPresetCount;
                 aurora_set_bloom_level(m_bloomLevel);
                 SaveSettings();
                 break;
