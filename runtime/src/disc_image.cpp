@@ -7,7 +7,6 @@
 #include "status.h"
 #include <algorithm>
 #include <cerrno>
-#include <cstring>
 #include <cstdlib>
 #include <fstream>
 #include <atomic>
@@ -437,7 +436,7 @@ Status DiscImage::Load(const std::filesystem::path& root, bool applyNativeTextur
         }
     }
 
-    ApplyBuiltinFixes(root);
+    LoadLooseFileOverrides(root);
     return {};
 }
 
@@ -540,49 +539,7 @@ void DiscImage::SetFileOverride(const std::string& name, std::vector<uint8_t> by
     fileOverrides[it->second.first] = std::move(bytes);
 }
 
-void DiscImage::ApplyBuiltinFixes(const std::filesystem::path& root) {
-    // 1. Built-in Tundra Area 5 cave lighting fix (m04a05d.bin / m04a05n.bin)
-    // In retail disc images, Capcom authored Area 5 (Gigginox cave) with outdoor daylight values:
-    // c2 = (235, 245, 255), flat fog start = 0, color = (55, 55, 55).
-    // This caused unlit stage geometry (ice walls, floors) to glow blinding white instead of being dark.
-    const char* stageFiles[] = {
-        "15/m04d/m04a05d/m04a05d.bin",
-        "15/m04n/m04a05n/m04a05n.bin"
-    };
-
-    for (const char* name : stageFiles) {
-        const auto it = fileEntries.find(name);
-        if (it != fileEntries.end() && it->second.second == 480) {
-            std::vector<uint8_t> data;
-            if (TryRead(it->second.first, 480, data).ok()) {
-                // If it has retail daylight values c2 = (235, 245, 255)
-                if (data[8] == 0xeb && data[9] == 0xf5 && data[10] == 0xff) {
-                    // Match dark cave settings from Area 4 (m04a04) / Area 6 (m04a06):
-                    // c1, c2, c3: rgb = (18, 20, 22) -> 0x12, 0x14, 0x16
-                    const uint8_t dark[3] = {0x12, 0x14, 0x16};
-                    std::memcpy(&data[0x004], dark, 3);
-                    std::memcpy(&data[0x008], dark, 3);
-                    std::memcpy(&data[0x00c], dark, 3);
-                    std::memcpy(&data[0x034], dark, 3);
-                    std::memcpy(&data[0x038], dark, 3);
-                    std::memcpy(&data[0x03c], dark, 3);
-                    std::memcpy(&data[0x094], dark, 3);
-                    std::memcpy(&data[0x098], dark, 3);
-                    std::memcpy(&data[0x09c], dark, 3);
-                    // Fog 1: start distance = 2000.0f (0x44fa0000), color = (5, 5, 5, 255)
-                    data[0x1c0] = 0x44; data[0x1c1] = 0xfa;
-                    data[0x1c8] = 0x05; data[0x1c9] = 0x05; data[0x1ca] = 0x05;
-                    // Fog 2: start distance = 2000.0f (0x44fa0000), color = (5, 5, 5, 255)
-                    data[0x1d0] = 0x44; data[0x1d1] = 0xfa;
-                    data[0x1d8] = 0x05; data[0x1d9] = 0x05; data[0x1da] = 0x05;
-
-                    fileOverrides[it->second.first] = std::move(data);
-                }
-            }
-        }
-    }
-
-    // 2. Loose file overrides (from overrides/ or mods/ directory if present)
+void DiscImage::LoadLooseFileOverrides(const std::filesystem::path& root) {
     std::error_code ec;
     const std::filesystem::path overrideDirs[] = {
         root / "overrides",
