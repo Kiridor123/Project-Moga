@@ -40,11 +40,12 @@ int main() {
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
         SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0xF00D/0xBEEF");
         Check(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD), "initialize SDL");
+        Check(ReadHostController().connected && !Gamepad_IsPhysicalConnected(), "no physical gamepad before attach");
         auto id = Attach();
         auto* stick = SDL_OpenJoystick(id);
         Check(stick != nullptr, "open virtual joystick");
         SDL_UpdateJoysticks();
-        Check(ReadHostController().connected, "keyboard fallback connected");
+        Check(ReadHostController().connected && Gamepad_IsPhysicalConnected(), "physical gamepad detected after attach");
         Check(SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_EAST, true), "press east");
         Check(SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_DPAD_DOWN, true), "press down");
         Check(SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFTX, 32767), "left x");
@@ -82,17 +83,18 @@ int main() {
         SDL_CloseJoystick(stick);
         SDL_UpdateJoysticks();
         state = ReadHostController();
-        Check(state.connected && state.buttons == 0 && state.leftX == 0 && state.rightY == 0, "keyboard fallback after disconnect");
+        Check(state.connected && !Gamepad_IsPhysicalConnected() && state.buttons == 0 && state.leftX == 0 && state.rightY == 0, "keyboard fallback after disconnect");
         id = Attach();
         stick = SDL_OpenJoystick(id);
         Check(stick != nullptr, "open reconnected joystick");
         Check(SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_SOUTH, true), "press south");
         SDL_UpdateJoysticks();
-        Check(ReadHostController().buttons == 0x40, "reconnect and Classic B mapping");
+        Check(ReadHostController().buttons == 0x40 && Gamepad_IsPhysicalConnected(), "reconnect and Classic B mapping");
         Check(SDL_DetachVirtualJoystick(id), "detach reconnected gamepad");
         SDL_CloseJoystick(stick);
         SDL_UpdateJoysticks();
         ReadHostController(); // Close the host's disconnected SDL handle before shutdown.
+        Check(!Gamepad_IsPhysicalConnected(), "physical gamepad cleared after final detach");
         SDL_Quit();
         std::cout << "MH3 SDL gamepad mapping and hotplug test passed\n";
         return 0;

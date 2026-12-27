@@ -51,6 +51,7 @@ SDL_Gamepad* g_activeGamepad = nullptr;
 SDL_Joystick* g_activeJoystick = nullptr;
 SDL_JoystickID g_activeJoystickId = 0;
 bool g_rawJoyAxis2IsTrigger = false;
+std::atomic<bool> g_physicalGamepadConnected{false};
 
 bool IsNonGamepadSensorName(const char* name) {
     if (!name || !*name) return false;
@@ -557,7 +558,13 @@ void Gamepad_SetBinding(int action, int inputCode) {
 }
 
 bool Gamepad_IsConnected() {
-    return GetActiveGamepad() != nullptr || GetActiveRawJoystick() != nullptr;
+    const bool connected = GetActiveGamepad() != nullptr || GetActiveRawJoystick() != nullptr;
+    g_physicalGamepadConnected.store(connected, std::memory_order_relaxed);
+    return connected;
+}
+
+bool Gamepad_IsPhysicalConnected() {
+    return g_physicalGamepadConnected.load(std::memory_order_relaxed);
 }
 
 bool Gamepad_ReadMenuInput(bool* up, bool* down, bool* left, bool* right,
@@ -975,6 +982,7 @@ ClassicControllerSample ReadLiveController() {
     const bool menuOpen = TouchControls_IsMenuOpen();
     SDL_Gamepad* activePad = GetActiveGamepad();
     SDL_Joystick* activeRawJoy = activePad ? nullptr : GetActiveRawJoystick();
+    g_physicalGamepadConnected.store(activePad != nullptr || activeRawJoy != nullptr, std::memory_order_relaxed);
     UpdateGamepadRumble(activePad, activeRawJoy, menuOpen);
 
     if (menuOpen) {
