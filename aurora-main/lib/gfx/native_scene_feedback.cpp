@@ -204,19 +204,50 @@ bool halves(const gl::TexturePtr& source, const gl::TexturePtr& destination, con
   return x == std::floor(x) && y == std::floor(y) && w == 2.0f * float(destination->width) && h == 2.0f * float(destination->height);
 }
 
-void copy_target(const gl::TexturePtr& source, const gl::TexturePtr& destination, const std::array<float, 4>& rect, bool box, bool rgb565) {
-  if (box && halves(source, destination, rect))
-    box = false;
+void copy_target(const gl::TexturePtr& source, const gl::TexturePtr& destination, const std::array<float, 4>& rect, bool box, bool rgb565, bool glare = false) {
+  namespace shaders = gfx::scene_feedback::shaders;
+  const float scaleX = rect[2] * float(source->width) / float(destination->width);
+  const float scaleY = rect[3] * float(source->height) / float(destination->height);
+  unsigned mode = (box ? 2u : 0u) | (rgb565 ? 1u : 0u);
+  float opt[4] = {0.5f / float(source->width), 0.5f / float(source->height), 0.0f, 0.0f};
+  bool useOptions = box;
+
+  if (box && (scaleX > 2.001f || scaleY > 2.001f)) {
+    // High-resolution downsampling (>2x per axis): cover the full source
+    // footprint of each destination pixel with bilinear taps instead of a 2x2
+    // source-texel pinhole, preventing temporal shimmering on fine detail.
+    const int nx = std::clamp(int(std::ceil(scaleX * 0.5f)), 1, 8);
+    const int ny = std::clamp(int(std::ceil(scaleY * 0.5f)), 1, 8);
+    mode = shaders::AreaMode | (rgb565 ? 1u : 0u);
+    opt[0] = rect[2] / (float(destination->width) * float(nx));
+    opt[1] = rect[3] / (float(destination->height) * float(ny));
+    opt[2] = float(nx);
+    opt[3] = float(ny);
+    useOptions = true;
+  } else if (glare && box && !rgb565 && (scaleX >= 1.5f || scaleY >= 1.5f)) {
+    // Glare pyramid levels (e.g. 320x224 -> 160x112 -> 80x56): use a 13-tap
+    // overlapping filter (Jimenez 2014) so bright edges do not pulse across
+    // non-overlapping 2x2 box boundaries during camera movement.
+    mode = shaders::GlareDownsampleMode;
+    opt[0] = 0.5f * rect[2] / float(destination->width);
+    opt[1] = 0.5f * rect[3] / float(destination->height);
+    opt[2] = rect[0] + rect[2] - 0.5f / float(source->width);
+    opt[3] = rect[1] + rect[3] - 0.5f / float(source->height);
+    useOptions = true;
+  } else if (box && halves(source, destination, rect)) {
+    mode &= ~2u;
+    useOptions = false;
+  }
 
   gl::bind_framebuffer(destination->gl(), 0);
   gl::set_viewport(0, 0, destination->width, destination->height, 0, 1);
   gl::set_scissor_enabled(false);
   gl::apply_raster_state({});
-  auto program = copyPrograms[(box ? 2 : 0) | (rgb565 ? 1 : 0)]->get();
+  auto program = copyPrograms[mode]->get();
   gl::uniform4(program, "source_rect", rect[0], rect[1], rect[2], rect[3]);
 
-  if (box)
-    gl::uniform4(program, "options", 0.5f / float(source->width), 0.5f / float(source->height), 0, 0);
+  if (useOptions)
+    gl::uniform4(program, "options", opt[0], opt[1], opt[2], opt[3]);
 
   gl::bind_texture(0, source->gl(), gl::sampler(gl::LinearClamp));
   gl::draw_fullscreen(program);
@@ -350,7 +381,7 @@ bool publish_scene_glare(const void* id, const SceneGlareParameters& p) {
   for (const auto& level : p.levels) {
     auto next = reserved[count++];
     const std::array<float, 4> rect = {0, 0, float(level.source_width) / sourceLogicalW, float(level.source_height) / sourceLogicalH};
-    copy_target(source, next, rect, true, false);
+    copy_target(source, next, rect, true, false, true);
     source = std::move(next);
     sourceLogicalW = level.width;
     sourceLogicalH = level.height;

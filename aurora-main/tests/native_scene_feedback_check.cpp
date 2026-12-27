@@ -190,6 +190,24 @@ void capacity(){
   const auto full=aurora::scene_feedback_stats();require(full.pool_bytes==full.byte_limit&&full.pool_targets==2,"byte cap used logical rather than backing bytes");
   aurora_end_native_frame();print_stats("byte-pressure");aurora::clear_scene_feedback_textures();
 }
+
+void highres_downsample(){
+  static uint8_t stripes;
+  aurora_update();require(aurora_begin_native_frame(),"highres downsample frame rejected");
+  bind_target();clear(0,0,0);
+  // Draw alternating 4px white / 4px black horizontal bands across 64x64.
+  // An 8x box downsample to 8x8 spans 8 source rows per dest row (4 white + 4 black),
+  // so every destination texel must average to ~128 instead of aliasing to 0 or 255.
+  aurora::gl::set_scissor_enabled(true);
+  for(uint32_t y=0;y<64;y+=8){aurora::gl::set_scissor(0,y,64,4);clear(1,1,1);}
+  aurora::gl::set_scissor_enabled(false);
+  const aurora::SceneCaptureParameters down8x{{0,0,64,64},8,8,6,true};
+  require(aurora::publish_scene_capture(&stripes,down8x),"8x area downsample failed");
+  aurora::NativeTextureSampler sampling;sampling.min_filter=sampling.mag_filter=1;
+  require(aurora::bind_scene_feedback_texture(0,&stripes,8,8,sampling),"8x area downsample not bound");
+  quad();pixel({128,128,128,255});
+  aurora_end_native_frame();aurora::clear_scene_feedback_textures();
+}
 }
 
 int main(int argc,char **argv){
@@ -233,7 +251,7 @@ int main(int argc,char **argv){
     require(saved.textures==after.textures&&saved.samplers==after.samplers,"suppressed binding changed GPU texture state");
     require(generatedRevision==aurora::generated_texture_version(generated,128,128)&&historyRevision==aurora::scene_feedback_texture_version(&history,32,32),"suppressed binding changed GPU publication revisions");
     require(glGetError()==GL_NO_ERROR,"revision probe emitted a GLES error");aurora_end_native_frame();
-    normal_dimensions();capacity();
+    normal_dimensions();capacity();highres_downsample();
     std::printf("Native scene feedback passed: %u retention frames + 64 normal-size epochs, latest-use notifications, bounded reuse, staged rejection, GPU revisions with no CPU image bytes, suppressed bindings, saved clones, glare and state restoration\n",rendered);return 0;
   } catch(const std::exception &e){std::fprintf(stderr,"Native scene feedback failed: %s\n",e.what());return 1;}
 }

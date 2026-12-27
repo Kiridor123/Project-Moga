@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <xxhash.h>
+#include "gfx/native_scene_feedback_shaders.hpp"
 
 namespace {
 using aurora::gfx::cg::Stage;
@@ -119,6 +120,12 @@ void main() {
   const auto scalar = aurora::gfx::cg::scalar_fragment(
     "float4 helper(){return float4(1.0);}\nfloat4 main(float4 x : WPOS) : COLOR0 {return helper();}\n");
   has(scalar, "helper(){return float4(1.0);}"); has(scalar, "__regformat float main"); has(scalar, "return (helper()).r;");
+  for (unsigned mode = 0; mode < aurora::gfx::scene_feedback::shaders::CopyModes; ++mode) {
+    const auto cv = convert(aurora::gfx::scene_feedback::shaders::copy_vertex(mode), Stage::Vertex);
+    const auto cf = convert(aurora::gfx::scene_feedback::shaders::copy_fragment(mode), Stage::Fragment);
+    has(cv, "aur_main()");
+    has(cf, "tex2D(tex0,");
+  }
   rejects([] { convert("layout(std140) uniform U {vec2 v[2];} ubuf; void main(){gl_Position=vec4(0.0);}", Stage::Vertex); });
   rejects([] { convert("layout(std140) uniform U {mat3 v;} ubuf; void main(){gl_Position=vec4(0.0);}", Stage::Vertex); });
   rejects([] { convert("layout(location=1) in vec4 position_in; void main(){gl_Position=position_in;}", Stage::Vertex); });

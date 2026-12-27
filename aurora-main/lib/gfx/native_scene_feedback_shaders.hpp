@@ -6,8 +6,14 @@
 #include <string_view>
 
 namespace aurora::gfx::scene_feedback::shaders {
-// Copy modes: bit 1 four-sample box filter, bit 0 RGB565 quantization.
-inline constexpr unsigned CopyModes = 4;
+// Copy modes:
+//   0/1: 1-tap copy (bit 0 RGB565 quantization)
+//   2/3: 4-tap +/-0.5 source-texel box filter (bit 0 RGB565 quantization)
+//   4/5: full-footprint multi-tap area box downsample for >2x reductions (bit 0 RGB565)
+//   6:   13-tap overlapping bloom downsample (Jimenez 2014) for glare pyramid levels
+inline constexpr unsigned AreaMode = 4;
+inline constexpr unsigned GlareDownsampleMode = 6;
+inline constexpr unsigned CopyModes = 7;
 inline std::string copy_label(unsigned mode) {
   return "Native scene feedback capture " + std::to_string(mode);
 }
@@ -31,10 +37,10 @@ void main() {
 }
 )";
 inline std::string copy_vertex(unsigned mode) {
-  const bool box = mode & 2;
+  const bool box4 = mode == 2 || mode == 3;
   std::string source(SampleVertex);
 
-  if (!box)
+  if (!box4)
     return source;
 
   source.insert(source.find("const vec2 positions"), "out vec2 v_sample1;\nout vec2 v_sample2;\nout vec2 v_sample3;\n");
@@ -44,7 +50,64 @@ inline std::string copy_vertex(unsigned mode) {
 }
 
 inline std::string copy_fragment(unsigned mode) {
-  const bool box = mode & 2, rgb565 = mode & 1;
+  if (mode == GlareDownsampleMode) {
+    return R"(uniform sampler2D tex0;
+uniform vec4 options;
+in vec2 v_sample0;
+layout(location = 0) out vec4 frag_color;
+void main() {
+  vec2 h = options.xy;
+  vec2 d = 2.0 * h;
+  vec2 lim = options.zw;
+  vec4 c = 0.125 * texture(tex0, min(v_sample0, lim));
+  c += 0.125 * (
+    texture(tex0, min(max(v_sample0 + vec2(-h.x, -h.y), vec2(0.0)), lim)) +
+    texture(tex0, min(max(v_sample0 + vec2( h.x, -h.y), vec2(0.0)), lim)) +
+    texture(tex0, min(max(v_sample0 + vec2(-h.x,  h.y), vec2(0.0)), lim)) +
+    texture(tex0, min(max(v_sample0 + vec2( h.x,  h.y), vec2(0.0)), lim)));
+  c += 0.0625 * (
+    texture(tex0, min(max(v_sample0 + vec2(-d.x, 0.0), vec2(0.0)), lim)) +
+    texture(tex0, min(max(v_sample0 + vec2( d.x, 0.0), vec2(0.0)), lim)) +
+    texture(tex0, min(max(v_sample0 + vec2(0.0, -d.y), vec2(0.0)), lim)) +
+    texture(tex0, min(max(v_sample0 + vec2(0.0,  d.y), vec2(0.0)), lim)));
+  c += 0.03125 * (
+    texture(tex0, min(max(v_sample0 + vec2(-d.x, -d.y), vec2(0.0)), lim)) +
+    texture(tex0, min(max(v_sample0 + vec2( d.x, -d.y), vec2(0.0)), lim)) +
+    texture(tex0, min(max(v_sample0 + vec2(-d.x,  d.y), vec2(0.0)), lim)) +
+    texture(tex0, min(max(v_sample0 + vec2( d.x,  d.y), vec2(0.0)), lim)));
+  frag_color = c;
+}
+)";
+  }
+
+  const bool rgb565 = (mode & 1) != 0;
+
+  if (mode == AreaMode || mode == (AreaMode | 1u)) {
+    std::string source = R"(uniform sampler2D tex0;
+uniform vec4 options;
+in vec2 v_sample0;
+layout(location = 0) out vec4 frag_color;
+void main() {
+  vec2 step_uv = options.xy;
+  vec2 count = options.zw;
+  vec2 origin = v_sample0 - 0.5 * step_uv * (count - 1.0);
+  vec4 acc = vec4(0.0);
+  for (int y = 0; y < 8; ++y) {
+    if (float(y) >= count.y) break;
+    for (int x = 0; x < 8; ++x) {
+      if (float(x) >= count.x) break;
+      acc += texture(tex0, origin + vec2(float(x), float(y)) * step_uv);
+    }
+  }
+  vec4 c = acc / (count.x * count.y);
+)";
+    if (rgb565)
+      source += "  c=vec4(floor(clamp(c.rgb,0.0,1.0)*vec3(31.0,63.0,31.0)+0.5)/vec3(31.0,63.0,31.0),1.0);\n";
+    source += "  frag_color=c;\n}\n";
+    return source;
+  }
+
+  const bool box = (mode & 2) != 0;
   std::string source = "uniform sampler2D tex0;\nin vec2 v_sample0;\n";
 
   if (box)
