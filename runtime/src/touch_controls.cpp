@@ -87,6 +87,7 @@ const char* Gamepad_GetActionName(int action, int lang);
 const char* Gamepad_GetActionDesc(int action, int lang);
 const char* Gamepad_GetInputName(int inputCode, int layout, int lang);
 bool Gamepad_IsConnected();
+bool Gamepad_IsPhysicalConnected();
 bool Gamepad_ReadMenuInput(bool* up, bool* down, bool* left, bool* right,
                            bool* a, bool* b, bool* lBtn, bool* rBtn,
                            bool* zlBtn, bool* zrBtn, bool* startBtn);
@@ -2909,6 +2910,7 @@ private:
 #ifdef __ANDROID__
     bool IsAndroidTouchToggleAvailable() const {
         if (m_width <= 0 || m_height <= 0) return false;
+        if (Gamepad_IsPhysicalConnected()) return false;
         if (m_editMode || m_hudEditMode || m_skinEditMode || m_menuOpen ||
             m_gamepadMappingOpen || m_keyboardMappingOpen || m_achievementsModalOpen ||
             m_folderPickerOpen || m_nativeDialogWaiting || m_ipEditModalOpen ||
