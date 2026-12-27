@@ -73,6 +73,24 @@ void main() {
     return;
   }
   vec3 rgb = texture(tex0, v_uv).rgb;
+  if (scale.z != 0.0) {
+    // MH3's 0x80057354 operates on bytes. Truncate each positive adjustment
+    // separately (matching __cvt_fp2unsigned), wrap the 8-bit darken step,
+    // then shift the saturated monochrome result. The game applies the room's
+    // tint and blend factors in its composite draw.
+    vec3 bytes = floor(rgb * 255.0 + 0.5);
+    float y = floor(dot(bytes, vec3(77.0, 150.0, 29.0)) / 256.0);
+    vec2 limits = floor(thresholds.xy * 255.0 + 0.5);
+    if (y < limits.x) {
+      y -= floor(max(y * thresholds.z, 0.0));
+      y -= 256.0 * floor(y / 256.0);
+    }
+    if (y > limits.y)
+      y += floor(max(y * thresholds.w, 0.0));
+    float gray = floor(clamp(y, 0.0, 255.0) * scale.x) / 255.0;
+    frag_color = vec4(vec3(gray), 1.0);
+    return;
+  }
   float l = dot(rgb, vec3(77.0, 150.0, 29.0) / 256.0);
   float bloom = l;
   if (l < thresholds.x) {

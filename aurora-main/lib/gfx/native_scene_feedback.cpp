@@ -14,25 +14,24 @@
 #include <stdexcept>
 #include <string>
 
-static std::atomic<int> s_bloomLevel{2}; // 0 = Desactivado, 1 = Suave, 2 = Original (Wii), 3 = Intenso
+static std::atomic<int> s_bloomLevel{aurora::WiiAccurate}; // 0 = Off, 1 = Soft, 2 = Wii Original, 3 = Intense
 
 namespace aurora::gfx {
 void set_bloom_level(int level) {
-  s_bloomLevel.store(std::clamp(level, 0, 3));
+  s_bloomLevel.store(std::clamp(level, 0, EffectPresetCount - 1));
 }
 
 int get_bloom_level() {
   return s_bloomLevel.load();
 }
 
-float get_bloom_multiplier() {
-  int level = s_bloomLevel.load();
+static float bloom_multiplier(int level) {
   switch (level) {
     case 0: return 0.0f;
     case 1: return 0.65f;
-    case 2: return 1.15f;
+    case WiiAccurate: return 1.0f;
     case 3: return 1.85f;
-    default: return 1.15f;
+    default: return 1.0f;
   }
 }
 } // namespace aurora::gfx
@@ -370,8 +369,8 @@ bool publish_scene_glare(const void* id, const SceneGlareParameters& p) {
   gl::apply_raster_state({});
   auto program = brightProgram->get();
   gl::uniform4(program, "thresholds", p.low_threshold, p.high_threshold, p.darken, p.brighten);
-  float bloomMult = gfx::get_bloom_multiplier();
-  gl::uniform4(program, "scale", p.shift_scale, bloomMult, 0, 0);
+  const int preset = gfx::get_bloom_level();
+  gl::uniform4(program, "scale", p.shift_scale, gfx::bloom_multiplier(preset), preset == WiiAccurate ? 1.f : 0.f, 0);
   gl::bind_texture(0, source->gl(), gl::sampler(gl::LinearClamp));
   gl::draw_fullscreen(program);
   publish(id, std::move(output));
