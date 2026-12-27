@@ -174,17 +174,31 @@ void DiscTests(const std::filesystem::path& root) {
     Word(boot, 0x424, 0x3400 / 4);
     const auto quest = Quest();
 
-    // Root/05/quest00_eng.bin and its raw DVD byte range.
-    std::vector<uint8_t> fst(36 + 20);
-    Word(fst, 0, 0x01000000);
-    Word(fst, 8, 3);
-    Word(fst, 12, 0x01000000);
-    Word(fst, 20, 3);
-    Word(fst, 24, 3);
-    Word(fst, 28, 0x4000 / 4);
-    Word(fst, 32, quest.size());
-    std::copy_n("05\0quest00_eng.bin\0", 19, fst.begin() + 36);
-    Word(boot, 0x428, fst.size() / 4);
+    // Tundra's internal area 05 is map area 7. Its day and night lighting
+    // must reach the game unchanged, even with the retail light colour.
+    std::vector<uint8_t> lighting(480, 0x55);
+    Word(lighting, 8, 0xebf5ffff);
+    constexpr size_t entries = 10;
+    std::vector<uint8_t> fst(entries * 12);
+    size_t cursor = 0;
+    const auto entry = [&](std::string_view name, bool directory, uint32_t parentOrOffset, uint32_t endOrSize) {
+        Word(fst, cursor, (directory ? 0x01000000 : 0) | (fst.size() - entries * 12));
+        Word(fst, cursor + 4, directory ? parentOrOffset : parentOrOffset / 4);
+        Word(fst, cursor + 8, endOrSize);
+        cursor += 12;
+        fst.insert(fst.end(), name.begin(), name.end());
+        fst.push_back(0);
+    };
+    entry("", true, 0, entries);
+    entry("05", true, 0, 3);
+    entry("quest00_eng.bin", false, 0x4000, quest.size());
+    entry("15", true, 0, entries);
+    entry("m04d", true, 3, 7);
+    entry("m04a05d", true, 4, 7);
+    entry("m04a05d.bin", false, 0x5000, lighting.size());
+    entry("m04n", true, 3, entries);
+    entry("m04a05n", true, 7, entries);
+    entry("m04a05n.bin", false, 0x5200, lighting.size());
 
     // FST is aligned to its boot header's size units.
     fst.resize((fst.size() + 3) & ~size_t(3));
@@ -193,6 +207,8 @@ void DiscTests(const std::filesystem::path& root) {
     std::copy(boot.begin(), boot.end(), partition.begin());
     std::copy(fst.begin(), fst.end(), partition.begin() + 0x3400);
     std::copy(quest.begin(), quest.end(), partition.begin() + 0x4000);
+    std::copy(lighting.begin(), lighting.end(), partition.begin() + 0x5000);
+    std::copy(lighting.begin(), lighting.end(), partition.begin() + 0x5200);
     Save(disc / "sys/boot.bin", boot);
     Save(disc / "sys/bi2.bin", std::vector<uint8_t>(0x2000));
     Save(disc / "sys/apploader.img", std::vector<uint8_t>(0x20));
@@ -205,6 +221,14 @@ void DiscTests(const std::filesystem::path& root) {
     }
 
     DiscImage image(disc);
+    const char* day = "15/m04d/m04a05d/m04a05d.bin";
+    const char* night = "15/m04n/m04a05n/m04a05n.bin";
+    Check(image.ReadFile(day) == lighting && image.ReadFile(night) == lighting, "Tundra 7 must keep disc lighting and fog");
+    const auto mod = disc / "mods" / day;
+    std::filesystem::create_directories(mod.parent_path());
+    Save(mod, std::vector<uint8_t>(lighting.size(), 0x42));
+    DiscImage modded(disc);
+    Check(modded.Read(0x5008, 3) == std::vector<uint8_t>(3, 0x42) && modded.ReadFile(night) == lighting, "explicit stage mod only affects its own file");
     const auto edited = Edit(quest, {"Own quest", QuestCatalog::Set::Village, 1060, 1, false, 3});
     image.SetFileOverride("05/quest00_eng.bin", edited);
     Check(image.Read(0x4000 + 16, 9) == std::vector<uint8_t>(edited.begin() + 16, edited.begin() + 25), "partial raw DVD read must see custom quest");
